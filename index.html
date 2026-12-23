@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tea House Designer</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23e2753a'/%3E%3Cpath d='M7 14 16 8l9 6M9 14v10M23 14v10M9 19h14' fill='none' stroke='%23fff3df' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <canvas id="view"></canvas>
+    <div id="labels"></div>
+
+    <!-- seed · time · settings -->
+    <div class="hud" id="seed-card"><button id="seed-tag" title="Click to copy the seed"></button><div class="seed-row"><button id="code-copy"></button><button id="code-paste"></button></div>
+      <div id="paste-box"><div><input type="text" id="paste-in" spellcheck="false" autocomplete="off" placeholder="Paste a share code or type a seed" /><button class="ib" id="paste-file" title="Open a share file"></button></div></div></div>
+    <div class="hud" id="time-bar">
+      <span id="time-icon"></span><span id="clock">12:00</span>
+      <input type="range" id="time-slider" min="0" max="24" step="0.05" value="12" aria-label="Time of day" />
+      <div id="time-chips"></div>
+    </div>
+    <button class="hud" id="set-btn" title="Settings" aria-label="Settings"></button>
+    <div id="set-shade"></div>
+    <div id="settings" class="hidden"></div>
+
+    <!-- what is in hand, or selected -->
+    <div id="bar-wrap"><div id="pop" class="hidden"></div><div class="hud" id="bar"></div></div>
+    <div id="creator" class="hidden"></div>
+    <div id="wheel" class="hidden"></div>
+    <input type="file" id="open-file" accept=".txt,.json,.teahouse" class="hidden" />
+
+    <div id="cursor-tag" class="hidden"></div>
+    <div id="toast"></div>
+    <div id="walk-hint" class="hidden"><kbd>WASD</kbd> walk <kbd>Shift</kbd> jog <kbd>Space</kbd> jump <kbd>Click</kbd> doors <kbd>Esc</kbd> leave</div>
+    <div id="crosshair"></div>
+    <!-- Main menu -->
+    <div id="menu" class="hidden">
+      <div class="menu-col">
+        
+        <h1 class="menu-title">Tea House<br><span>Designer</span></h1>
+        <div class="menu-sub">Build from uncut 4×8 plywood and teardrop pallet racks, the Mars College way.</div>
+        <div class="menu-buttons">
+          <button class="menu-btn hidden" id="m-continue"><b>Continue</b><span id="m-continue-sub">your last build</span></button>
+          <button class="menu-btn primary" id="m-create"><b>Create</b><span>start from the 24′ tea house frame</span></button>
+          <button class="menu-btn" id="m-load"><b>Load Seed</b><span>grow a furnished tea house from a seed</span></button>
+        </div>
+        <div id="m-load-panel" class="menu-panel hidden">
+          <div class="row"><input id="m-seed" spellcheck="false" placeholder="type a seed, e.g. dusty-mesa-4821" /><button class="icon-btn" id="m-dice" title="Random seed"></button></div>
+          <div class="row"><select id="m-plan" title="What to make"></select></div>
+          <div id="m-rooms" class="rooms"></div>
+          <div class="menu-note">The same seed always grows the same site and starter build. To send your own changes to someone, use Share in Settings.</div>
+          <div class="row"><button class="pill" id="m-land">Land at this seed</button><button class="pill ghost" id="m-paste">Paste a share code</button></div>
+          <div class="menu-saves-title">Saved builds</div>
+          <div id="m-saves"></div>
+        </div>
+        <div class="menu-foot">Music: Martian Music · SFX: CC0 from OpenGameArt and Kenney · <a href="audio/CREDITS.txt" target="_blank">credits</a></div>
+      </div>
+    </div>
+    <div id="title-screen" class="hidden">
+      <div class="ts-title">Tea House Designer</div>
+      <button id="ts-begin">Click to begin</button>
+    </div>
+    <canvas id="fx-canvas"></canvas>
+    <div id="fx-heat"></div>
+    <div id="fx-flash"></div>
+    <div id="loading"><div class="spinner"></div><div id="loading-msg">Raising the racks…</div></div>
+  </div>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

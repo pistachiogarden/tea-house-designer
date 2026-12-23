@@ -1,0 +1,164 @@
+import * as THREE from 'three';
+import { PAINTS, FABRICS, CLOTHS, HEIGHTS, maxHole, levelTop, ftIn } from './config.js';
+import { PROP_TYPES, COUCH_SHAPES, RUG_STYLES } from './furniture.js';
+import { PATTERNS } from './cloth.js';
+import { rowAt, clothSpot } from './layout.js';
+import { buildingAt, removeBuilding, fireOk } from './buildings.js';
+
+/** Everything that can be added: [id, name, tool, variant of the tool, options]. The pictures are /thumbs/<id>.webp. */
+export const CATALOG = [
+  { id: 'seating', name: 'Seating', icon: 'sofa', items: [['couch', 'Couch'], ['armchair', 'Armchair'], ['chair', 'Chair'], ['stool', 'Stool'], ['floorchair', 'Floor chair'], ['zafu', 'Meditation cushion']] },
+  { id: 'furniture', name: 'Furniture', icon: 'shelf', items: [['table', 'Table'], ['bookshelf', 'Bookshelf'], ['shelving', 'Open shelving'], ['whiteboard', 'Whiteboard'], ['stairs', 'Stairs']] },
+  { id: 'kitchen', name: 'Kitchen', icon: 'kitchen', items: [['sink', 'Sink'], ['fridge', 'Fridge'], ['jug', 'Water jug'], ['pump', 'Jug with pump']] },
+  { id: 'fabric', name: 'Fabric', icon: 'fabric', items: [['rug', 'Rug'], ['mat', 'Soft mat'], ['wrap', 'Rack wrap', 'fabric'], ['curtain', 'Curtain', 'fabric'], ['canopy', 'Ceiling cloth', 'fabric']] },
+  { id: 'lights', name: 'Lights', icon: 'light', items: [['string', 'String lights', 'lights'], ['lamp', 'Floor lamp', 'lights'], ['lantern', 'Lantern', 'lights'], ['firepit', 'Fire pit', 'lights']] },
+  { id: 'walls', name: 'Walls', icon: 'wall', items: [['wall', 'Plywood wall', 'walls'], ['window', 'Window', 'walls'], ['door', 'Door', 'walls'], ['open', 'Doorway', 'walls']] },
+  { id: 'structure', name: 'Structure', icon: 'rack', items: [['rack', 'Rack bay', 'bays', 'add'], ['shelf', 'Shelf', 'beams', 'shelf'], ['beams', 'Beams only', 'beams', 'add'], ['ply', 'Plywood on beams', 'decks', null]] },
+];
+export function addItem(app, [id, , tool = 'furnish', sub = id]) {
+  if (sub) app.tools.sub[tool] = sub;
+  app.selectTool(tool);
+}
+/** Name + picture of what the current tool puts down. */
+export function currentItem(tools) {
+  const sub = tools.sub[tools.tool];
+  for (const c of CATALOG) for (const it of c.items) { const [id, name, tool = 'furnish', s = id] = it; if (tool === tools.tool && (!s || s === sub)) return { id, name }; }
+  return null;
+}
+export const catalogWheel = (app) => CATALOG.map((c) => ({ id: c.id, label: c.name, icon: c.icon, children: c.items.map((it) => ({ id: it[0], label: it[1], thumb: it[0], run: () => addItem(app, it) })) }));
+
+/**
+ * What a left click on plywood or on the rack offers: only things that make sense on that surface.
+ * Categories fan out; a plain list of ids is a single ring of pictures.
+ */
+const FITS = {
+  floor: { seating: true, furniture: true, kitchen: true, fabric: ['rug', 'mat'], lights: ['lamp', 'lantern', 'string'] },
+  roof: ['chair', 'stool', 'armchair', 'floorchair', 'table', 'lantern', 'string'],
+  ground: { seating: true, furniture: ['table', 'shelving', 'whiteboard'], fabric: ['rug', 'mat'], lights: ['firepit', 'lantern', 'lamp', 'string'] },
+  shelf: ['lantern', 'jug', 'pump'],
+  rack: ['wrap', 'curtain', 'canopy', 'string', 'shelf'], // fabric belongs to the steel, never to a floor
+};
+export const SURFACE = { ground: 'Add here', floor: 'Floor', roof: 'On top', shelf: 'On the shelf', rack: 'Rack' };
+export function surfaceWheel(app, spot) {
+  const fits = FITS[spot.kind], entry = ([id, name]) => ({ id, label: name, thumb: id, run: () => app.tools.putDown(id, spot) });
+  if (spot.kind === 'wall') {
+    const own = actionsFor(app, spot.thing), pick = (id) => own.filter((a) => a.id === id), all = CATALOG.flatMap((c) => c.items), list = (ids) => ids.map((id) => entry(all.find((it) => it[0] === id)));
+    const items = [...pick('paint'), ...pick('free'), { id: 'fabric', label: 'Fabric', icon: 'fabric', children: list(['wrap', 'curtain']) }];
+    if (spot.cell) items.push({ id: 'against', label: 'Put against it', icon: 'sofa', children: list(['couch', 'armchair', 'table', 'bookshelf', 'shelving', 'whiteboard', 'sink', 'fridge', 'lamp']) });
+    return { title: 'Wall', items: [...items, ...pick('swap')] };
+  }
+  const items = Array.isArray(fits)
+    ? fits.map((id) => entry(CATALOG.flatMap((c) => c.items).find((it) => it[0] === id)))
+    : CATALOG.filter((c) => fits[c.id]).map((c) => ({ id: c.id, label: c.id === 'fabric' ? 'Rugs and mats' : c.name, icon: c.id === 'fabric' ? 'rug' : c.icon, children: c.items.filter((it) => fits[c.id] === true || (fits[c.id].includes(it[0]) && (it[0] !== 'firepit' || fireOk(app.design, spot.x, spot.z)))).map(entry) }));
+  if (spot.kind === 'ground') items.unshift({ id: 'whole', label: 'Whole building', icon: 'building', run: () => app.creator.open({ at: spot }) }, { id: 'rack', label: 'Rack bay', icon: 'rack', run: () => addItem(app, ['rack', '', 'bays', 'add']) });
+  return { title: SURFACE[spot.kind], items };
+}
+
+export const COLORED = new Set(['couch', 'armchair', 'stool', 'rug', 'floorchair', 'zafu', 'mat']);
+const COLORS = [...FABRICS, ...CLOTHS];
+export const STYLES = { couch: COUCH_SHAPES.map((n, i) => [i, n]), rug: RUG_STYLES.map((n, i) => [i, n]), chair: [[0, 'Black slat'], [1, 'Natural wood']], jug: [[0, 'No pump'], [1, 'Electric pump']], stairs: [48, 72, 96, 120].map((r) => [r, `${ftIn(r)} rise`]) };
+
+export const swatches = (cur, list, set) => list.map((c) => ({ id: c, label: '', color: c, on: cur === c, run: () => set(c) }));
+export const paints = (cur, set) => PAINTS.map((p) => ({ id: p.id, label: p.name, color: p.color || 'wood', on: cur === p.id, run: () => set(p.id) }));
+
+/** The rack level a selected beam or plywood top belongs to. */
+export function levelOf(app, t) {
+  const e = t && t.type === 'element' && app.builder.elementBoxes().get(t.id);
+  return e ? app.tools.levelFromRef(e.ref) : null;
+}
+export function cellOf(app, t) {
+  if (!t) return null;
+  if (t.cell && app.design.getCell(t.cell.i, t.cell.j) === t.cell) return t.cell;
+  const L = levelOf(app, t);
+  if (L) return L.cell;
+  const d = app.design, p = d.panels.get(t.type === 'door' ? t.id : (t.id || '').split(':')[1]);
+  if (p) return d.faceCells(p.axis, p.a, p.b).find(Boolean) || null;
+  return null;
+}
+
+/** What can be done with the thing that is selected. The bottom bar shows this list. */
+export function actionsFor(app, t) {
+  const T = app.tools, d = app.design, out = [];
+  if (!t) return out;
+  const edit = (fn, kind, opts = {}) => { d.checkpoint(); fn(); app.edited(kind, { noCheckpoint: true, ...opts }); };
+  const snd = (n, o) => app.audio.play(n, o);
+  const remove = (run) => out.push({ id: 'remove', label: 'Remove', icon: 'trash', key: 'Del', danger: true, run });
+
+  if (t.type === 'prop') {
+    const p = d.props.find((q) => q.id === t.id);
+    if (!p) { remove(() => T.removeProp(t.id)); return out; }
+    const set = (o, s = 'cloth') => { edit(() => Object.assign(p, o), 'prop'); snd(s, { volume: 0.6 }); };
+    if (COLORED.has(p.type)) out.push({ id: 'color', label: 'Colour', icon: 'paint', children: swatches(p.color || FABRICS[0], COLORS, (color) => set({ color })), any: (color) => set({ color }), cur: p.color || FABRICS[0] });
+    if (STYLES[p.type]) out.push({ id: 'style', label: p.type === 'couch' ? 'Shape' : 'Style', icon: 'style', children: STYLES[p.type].map(([v, n]) => ({ id: v, label: n, on: (p.variant || (p.type === 'stairs' ? 96 : 0)) === v, run: () => (p.type === 'couch' && v === ((p.variant || 0) + 1) % 4 ? T.evolveCouch(p.id) : set({ variant: v }, 'pop')) })) });
+    out.push({ id: 'rotate', label: 'Rotate', icon: 'rotate', key: 'R', stay: true, run: () => T.turnProp(p.id, 1) });
+    out.push({ id: 'copy', label: 'Place another', icon: 'copy', run: () => {
+      const s = app.settings;
+      if (p.color) s.fabric = p.color;
+      const k = { chair: 'chairStyle', couch: 'couchShape', rug: 'rugStyle', stairs: 'stairRise' }[p.type]; if (k) s[k] = p.variant || (k === 'stairRise' ? 96 : 0);
+      const sub = p.type === 'jug' && p.variant ? 'pump' : p.type, tool = ['lamp', 'lantern', 'firepit'].includes(p.type) ? 'lights' : 'furnish';
+      T.sub[tool] = sub; app.selectTool(tool); T.ghostRot = p.rot;
+    } });
+    remove(() => T.removeProp(p.id));
+    return out;
+  }
+
+  if (t.type === 'cloth') {
+    const c = d.cloths.get(t.id), sp = clothSpot(d, t.id);
+    if (!c || !sp) return out;
+    const set = (o) => { edit(() => d.cloths.set(t.id, { ...c, ...o }), 'fabric'); snd('cloth', { volume: 0.7 }); };
+    out.push({ id: 'color', label: 'Colour', icon: 'paint', children: swatches(c.color, COLORS, (color) => set({ color })), any: (color) => set({ color }), cur: c.color });
+    out.push({ id: 'pattern', label: 'Pattern', icon: 'style', children: PATTERNS.map((n, i) => ({ id: i, label: n, on: (c.pattern || 0) === i, run: () => set({ pattern: i }) })) });
+    if (sp.kind === 'curtain') out.push({ id: 'tie', label: c.variant ? 'Let it hang' : 'Tie back', icon: 'tie', stay: true, run: () => set({ variant: c.variant ? 0 : 1 }) });
+    remove(() => { d.checkpoint(); T.takeDown(t.id); });
+    return out;
+  }
+
+  const wood = T.woodOf(t.id, t.type), L = levelOf(app, t), panelKey = t.type === 'door' ? t.id : t.kind === 'panel' ? t.id.split(':')[1] : null;
+  if (L && !d.isFloor(L.cell, L.lv)) {
+    const to = (hole) => T.shiftLevel(L.cell, L.lv, hole), mh = maxHole(L.cell.h), peak = L.lv.hole >= mh;
+    out.push({ id: 'lower', label: 'Lower', icon: 'down', key: '↓', bar: true, stay: true, run: () => to(L.lv.hole - 1) }, { id: 'raise', label: peak ? 'At its peak' : 'Raise', icon: 'up', key: '↑', bar: true, stay: true, off: peak, run: () => to(L.lv.hole + 1) });
+    out.push({ id: 'height', label: 'Height', icon: 'height', children: T.heightPresets(L.cell).map((p) => ({ id: p.name, label: p.name, on: L.lv.hole === p.hole, run: () => to(p.hole) })) });
+    out.push({ id: 'ply', label: L.lv.deck ? 'Take plywood off' : 'Lay plywood', icon: 'ply', run: () => { d.checkpoint(); const on = !L.lv.deck, kind = on ? 'deck' : 'beam'; for (const g of d.levelGroup(L.cell, L.lv)) T.applyDeck(g, on); T.selectLevel(L.cell, L.lv, kind); } });
+  }
+  if (wood) {
+    out.push({ id: 'paint', label: 'Paint', icon: 'paint', children: paints(wood.get(), (id) => T.paintWood(wood, id)) });
+    if (panelKey) out.push({ id: 'free', label: 'Free paint', icon: 'brush', run: () => { T.sub.paint = 'brush'; app.selectTool('paint'); } });
+  }
+  if (panelKey) {
+    const p = d.panels.get(panelKey);
+    if (p) out.push({ id: 'swap', label: 'Change to', icon: 'swap', children: [['wall', 'Wall'], ['window', 'Window'], ['door', 'Door'], ['open', 'Doorway']].map(([id, n]) => ({ id, label: n, thumb: id, on: p.type === id, run: () => T.changePanel(panelKey, id) })) });
+    remove(() => { edit(() => d.panels.delete(panelKey), 'wall'); snd('remove', { volume: 0.6 }); });
+  } else if (L && !d.isFloor(L.cell, L.lv)) {
+    remove(() => { edit(() => { for (const g of d.levelGroup(L.cell, L.lv)) g.cell.levels = g.cell.levels.filter((l) => l !== g.lv); }, 'beam'); snd('remove', { volume: 0.6 }); });
+  } else if (t.kind === 'post' || t.kind === 'frame') {
+    const c = cellOf(app, t);
+    if (c) {
+      out.push({ id: 'uprights', label: 'Rack height', icon: 'height', children: HEIGHTS.map((h) => ({ id: h, label: ftIn(h), on: c.h === h, run: () => { edit(() => { d.setCellHeight(c, h); d.syncGaps(); }, 'bays'); snd('pop', { volume: 0.5 }); } })) });
+      out.push({ id: 'shelf', label: 'Add shelf', icon: 'shelf', run: () => { T.sub.beams = 'shelf'; app.selectTool('beams'); } });
+      remove(() => { edit(() => { d.removeCell(c.i, c.j); d.syncGaps(); d.props = d.props.filter((p) => p.y < 1 || d.hasCell(Math.floor(p.x / T.PX), rowAt(d, p.z))); }, 'bays'); snd('remove', { volume: 0.6 }); });
+      out[out.length - 1].label = 'Remove rack';
+    }
+  }
+  const home = cellOf(app, t);
+  if (home) {
+    out.push({ id: 'building', label: 'Building', icon: 'building', children: [
+      { id: 'redo', label: 'Redesign', icon: 'dice', run: () => app.creator.open({ replace: buildingAt(d, home.i, home.j), cell: home }) },
+      { id: 'gone', label: 'Remove building', icon: 'trash', danger: true, run: () => { edit(() => removeBuilding(d, buildingAt(d, home.i, home.j)), 'clear'); snd('remove', { volume: 0.6 }); app.toast('Building removed. Ctrl+Z brings it back'); } },
+    ] });
+  }
+  return out;
+}
+
+export function nameOf(app, t) {
+  if (!t) return '';
+  const b = app.tools.thingBox(t), s = b ? b.getSize(new THREE.Vector3()) : null;
+  const it = t.type === 'prop' ? app.decor.items.get(t.id) : null, L = levelOf(app, t);
+  let name;
+  if (it) name = it.kind === 'string' ? 'String lights' : (PROP_TYPES[it.obj.type] || {}).name;
+  else if (t.type === 'cloth') name = { wrap: 'Rack wrap', curtain: 'Curtain', canopy: 'Ceiling cloth' }[(clothSpot(app.design, t.id) || {}).kind];
+  else if (t.kind === 'deck' && s && Math.abs(s.x - 48) < 0.5 && Math.abs(s.z - 48) < 0.5) name = 'Half sheet (4×4, cut)';
+  else if (L && app.design.isFloor(L.cell, L.lv)) name = 'Floor';
+  else if (L) name = L.lv === L.cell.levels[L.cell.levels.length - 1] && levelTop(L.lv.hole) > 90 ? 'Ceiling' : t.kind === 'deck' ? 'Plywood top' : 'Beam';
+  else name = { post: 'Rack upright', frame: 'Rack frame', panel: 'Wall sheet', door: 'Door' }[t.kind || t.type] || 'Part';
+  return { name, size: s ? `${ftIn(s.x, true)} × ${ftIn(s.z, true)} × ${ftIn(s.y, true)}` : '' };
+}

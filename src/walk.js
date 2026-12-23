@@ -1,0 +1,243 @@
+import * as THREE from 'three';
+import { IN } from './config.js';
+import { seatsOf } from './furniture.js';
+
+const SIT_EYE = 0.66, REACH = 2.3; // eye above the seat, and how close you must be to use something
+const EYE = 1.45, TALL = 1.55, RADIUS = 0.21, // eyes 4′9″ up, about 5′1″ tall
+  STEP = 0.42;
+
+/**
+ * First-person walking: WASD / arrows, mouse look, Shift to jog, Space to jump, click to open doors.
+ * Collides with simple boxes built from the structure and furniture, so it stays cheap on big builds.
+ * Mouse look uses pointer lock; where the browser refuses it, dragging looks around instead.
+ */
+export class Walker {
+  constructor(app) {
+    this.app = app;
+    this.dom = app.renderer.domElement;
+    this.keys = {};
+    this.vel = new THREE.Vector3();
+    this.feet = new THREE.Vector3();
+    this.grounded = true;
+    this.stepT = 0;
+    this.version = -1;
+    this.ray = new THREE.Raycaster();
+    const cam = app.camera;
+    this.saved = { p: cam.position.clone(), t: app.controls.target.clone(), fov: cam.fov };
+    cam.fov = 68; cam.updateProjectionMatrix();
+
+    // start outside the front, looking in
+    const e = app.design.extents();
+    if (e) {
+      const quarter = (e.x0 + e.x1) / 2 + Math.min(72, (e.x1 - e.x0) / 4);
+      this.feet.set(quarter * IN, 0, e.z1 * IN + 3);
+    } else this.feet.set(0, 0, 4);
+    this.yaw = 0; this.pitch = 0; // yaw 0 looks toward -z
+    this.y = 0;
+
+    this._move = (ev) => {
+      const locked = document.pointerLockElement === this.dom;
+      if (!locked && !(ev.buttons & 3)) return;
+      this.yaw -= THREE.MathUtils.clamp(ev.movementX, -200, 200) * 0.0023;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - THREE.MathUtils.clamp(ev.movementY, -200, 200) * 0.0021, -1.45, 1.45);
+      this.dragged = (this.dragged || 0) + Math.abs(ev.movementX) + Math.abs(ev.movementY);
+    };
+    this._down = () => { this.dragged = 0; };
+    this._up = (ev) => {
+      if (ev.button !== 0) return;
+      const locked = document.pointerLockElement === this.dom;
+      if (locked || (this.dragged || 0) < 6) this.interact();
+      if (!locked) this.lock();
+    };
+    this._lock = () => {
+      if (document.pointerLockElement === this.dom) this.wasLocked = true;
+      else if (this.wasLocked) app.exitWalk(); // Esc releases the mouse and leaves walk mode
+    };
+    document.addEventListener('mousemove', this._move);
+    this.dom.addEventListener('pointerdown', this._down);
+    this.dom.addEventListener('pointerup', this._up);
+    document.addEventListener('pointerlockchange', this._lock);
+    this.lock();
+    this.pose();
+  }
+  lock() {
+    try { const p = this.dom.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* drag-look still works */ }
+  }
+  dispose() {
+    document.removeEventListener('mousemove', this._move);
+    this.dom.removeEventListener('pointerdown', this._down);
+    this.dom.removeEventListener('pointerup', this._up);
+    document.removeEventListener('pointerlockchange', this._lock);
+    this.app.post.outline.show(null);
+    if (document.pointerLockElement === this.dom) document.exitPointerLock();
+    const cam = this.app.camera;
+    cam.fov = this.saved.fov; cam.updateProjectionMatrix();
+  }
+
+  /** The door under the crosshair, within reach. */
+  interact() {
+    const { builder, camera, audio } = this.app;
+    this.ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+    this.ray.far = 3;
+    const h = this.ray.intersectObjects(builder.pickables(), false)[0];
+    const ref = h && h.object.userData.pick && h.object.userData.pick(h.faceIndex);
+    if (!ref || ref.kind !== 'door') return;
+    const r = builder.toggleDoor(ref.key);
+    audio.play(r === 'open' ? 'doorOpen' : 'doorClose', { volume: 0.8 });
+    if (r === 'open') audio.play('creak', { volume: 0.35, delay: 0.05 });
+  }
+
+  /** What F would use right now: the nearest seat on the item you're looking at, or a jug's pump. */
+  lookTarget() {
+    if (this.sit) return null;
+    const { decor, builder, camera } = this.app;
+    this.ray.setFromCamera(new THREE.Vector2(0, 0), camera);
+    this.ray.far = REACH + 0.6;
+    const h = this.ray.intersectObjects(decor.pickables(), true).find((q) => q.object.isMesh && q.object.visible);
+    if (!h) return null;
+    const wall = this.ray.intersectObjects(builder.pickables(), false)[0];
+    if (wall && wall.distance < h.distance) return null;
+    const it = decor.items.get(h.object.userData.propId);
+    if (!it || it.kind !== 'prop') return null;
+    if (it.obj.type === 'jug') return it.obj.variant ? { it, kind: 'pump' } : null;
+    let best = null;
+    for (const s of seatsOf(it.obj)) {
+      const p = it.group.localToWorld(new THREE.Vector3(s.x, s.y, s.z)), d = p.distanceTo(h.point);
+      if (!best || d < best.d) best = { d, p, face: s.face + it.obj.rot };
+    }
+    if (!best || Math.hypot(best.p.x - this.feet.x, best.p.z - this.feet.z) > REACH) return null;
+    return { it, kind: 'seat', seat: best };
+  }
+  /** F: sit, stand back up, or run the pump. */
+  use() {
+    if (this.sit) { this.stand(); return; }
+    const t = this.lookTarget();
+    if (!t) return;
+    if (t.kind === 'pump') {
+      const pour = t.it.group.userData.pour;
+      pour.visible = true;
+      clearTimeout(pour.userData.off);
+      pour.userData.off = setTimeout(() => { pour.visible = false; }, 3500);
+      this.app.audio.play('click', { volume: 0.5 });
+      return;
+    }
+    // yaw 0 looks toward -z, furniture faces +z; turn the short way round
+    const want = t.seat.face + Math.PI, turn = Math.atan2(Math.sin(want - this.yaw), Math.cos(want - this.yaw));
+    this.sit = { k: 0, dir: 1, back: this.feet.clone(), from: this.app.camera.position.clone(), eye: t.seat.p.clone().add(new THREE.Vector3(0, SIT_EYE, 0)), turn, done: 0 };
+    this.vel.set(0, 0, 0);
+    this.app.audio.play('cloth', { volume: 0.6, delay: 0.35 });
+  }
+  stand() {
+    const s = this.sit;
+    if (s.dir < 0) return;
+    s.dir = -1; s.turn = 0; s.from = s.back.clone().add(new THREE.Vector3(0, EYE, 0));
+    this.app.audio.play('cloth', { volume: 0.4 });
+  }
+  /** Seated: glide in, then only the head moves, all the way round. */
+  updateSeat(dt) {
+    const s = this.sit, k = this.keys;
+    if (s.k >= 1 && s.dir > 0 && (k.w || k.a || k.s || k.d || k[' '] || k.arrowup || k.arrowdown || k.arrowleft || k.arrowright)) this.stand();
+    s.k = THREE.MathUtils.clamp(s.k + (dt / 0.75) * s.dir, 0, 1);
+    const e = s.k * s.k * (3 - 2 * s.k);
+    if (s.dir > 0) { this.yaw += (e - s.done) * s.turn; s.done = e; }
+    this.app.camera.position.lerpVectors(s.from, s.eye, e);
+    this.app.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    if (s.dir < 0 && s.k <= 0) { this.feet.copy(s.back); this.y = s.back.y; this.vel.set(0, 0, 0); this.grounded = true; this.sit = null; }
+  }
+  /** Highlight what F would use. */
+  frame() {
+    const outline = this.app.post.outline, at = { x: innerWidth / 2, y: innerHeight / 2 + 18 };
+    if (this.sit) { outline.show(null); this.app.ui.tag(this.sit.k >= 1 ? '<kbd>F</kbd> to stand up' : null, { x: innerWidth / 2, y: innerHeight - 90 }); return; }
+    const t = this.lookTarget();
+    outline.show(t ? t.it.group : null);
+    if (!t) { this.app.ui.tag(null); return; }
+    this.app.ui.tag(t.kind === 'pump' ? '<kbd>F</kbd> to pour water' : '<kbd>F</kbd> to sit', at);
+  }
+
+  solids() {
+    const { design, builder, decor, version } = this.app;
+    if (this.version !== version) {
+      this.version = version;
+      const m = (b) => new THREE.Box3(b.min.clone().multiplyScalar(IN), b.max.clone().multiplyScalar(IN));
+      this.fixed = [];
+      for (const { box, ref } of builder.elementBoxes().values()) {
+        const p = ref.kind === 'panel' ? design.panels.get(ref.key) : null;
+        if (!p || p.type !== 'open') this.fixed.push(m(box));
+      }
+      this.stairs = [];
+      for (const it of decor.items.values()) {
+        if (it.kind !== 'prop' || it.obj.type === 'rug' || it.obj.type === 'mat') continue;
+        if (it.obj.type === 'stairs') { this.stairs.push(it.group); continue; }
+        // use the settled pose, not a mid-bounce one
+        const s = it.group.scale.clone(), y = it.group.position.y;
+        it.group.scale.set(1, 1, 1); it.group.position.y = it.obj.y;
+        it.group.updateWorldMatrix(true, true);
+        // couches collide piece by piece, so you can walk into the middle of an L or a U
+        if (it.obj.type === 'couch') it.group.traverse((o) => { if (o.isMesh) this.fixed.push(new THREE.Box3().setFromObject(o)); });
+        else this.fixed.push(new THREE.Box3().setFromObject(it.group));
+        it.group.scale.copy(s); it.group.position.y = y;
+      }
+    }
+    return [...this.fixed, ...builder.doors.map((d) => new THREE.Box3().setFromObject(d.pivot))];
+  }
+  hits(boxes, x, y, z, r = RADIUS) {
+    return boxes.filter((b) => b.max.x > x - r && b.min.x < x + r && b.max.z > z - r && b.min.z < z + r && b.max.y > y + STEP && b.min.y < y + TALL);
+  }
+
+  update(dt) {
+    if (this.sit) { this.updateSeat(dt); return; }
+    const k = this.keys, f = this.feet, app = this.app;
+    const speed = k.shift ? 4.4 : 2.3;
+    const fwd = new THREE.Vector3(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)), right = new THREE.Vector3(-fwd.z, 0, fwd.x);
+    const want = new THREE.Vector3();
+    if (k.w || k.arrowup) want.add(fwd);
+    if (k.s || k.arrowdown) want.sub(fwd);
+    if (k.d || k.arrowright) want.add(right);
+    if (k.a || k.arrowleft) want.sub(right);
+    if (want.lengthSq()) want.normalize().multiplyScalar(speed);
+    const a = 1 - Math.exp(-dt * (this.grounded ? 11 : 3));
+    this.vel.x += (want.x - this.vel.x) * a;
+    this.vel.z += (want.z - this.vel.z) * a;
+
+    const boxes = this.solids();
+    const stuck = new Set(this.hits(boxes, f.x, f.y, f.z)); // never trap the player inside something they already overlap
+    for (const ax of ['x', 'z']) {
+      const n = f.clone(); n[ax] += this.vel[ax] * dt;
+      if (this.hits(boxes, n.x, f.y, n.z).some((b) => !stuck.has(b))) this.vel[ax] = 0;
+      else f[ax] = n[ax];
+    }
+
+    // floor under the feet: decks, furniture tops, stair treads or the ground
+    let floor = 0;
+    for (const b of boxes) if (b.max.x > f.x - 0.12 && b.min.x < f.x + 0.12 && b.max.z > f.z - 0.12 && b.min.z < f.z + 0.12 && b.max.y <= f.y + STEP) floor = Math.max(floor, b.max.y);
+    if (this.stairs.length) {
+      this.ray.set(new THREE.Vector3(f.x, f.y + STEP, f.z), new THREE.Vector3(0, -1, 0));
+      this.ray.far = 30;
+      const h = this.ray.intersectObjects(this.stairs, true)[0];
+      if (h) floor = Math.max(floor, h.point.y);
+    }
+    if (k[' '] && this.grounded) { this.vel.y = 3.6; this.grounded = false; }
+    if (this.grounded && floor >= f.y - STEP) f.y = floor;
+    else {
+      this.grounded = false;
+      this.vel.y -= 9.8 * dt;
+      let ny = f.y + this.vel.y * dt;
+      if (this.vel.y > 0 && boxes.some((b) => !stuck.has(b) && b.min.y >= f.y + TALL - 0.02 && b.min.y < ny + TALL && b.max.x > f.x - RADIUS && b.min.x < f.x + RADIUS && b.max.z > f.z - RADIUS && b.min.z < f.z + RADIUS)) { this.vel.y = 0; ny = f.y; }
+      if (ny <= floor) { ny = floor; this.vel.y = 0; this.grounded = true; app.audio.play('step', { volume: 0.5 }); }
+      f.y = ny;
+    }
+
+    const sp = Math.hypot(this.vel.x, this.vel.z);
+    if (this.grounded && sp > 0.4) {
+      this.stepT += dt * sp * 0.75;
+      if (this.stepT > 1) { this.stepT = 0; app.audio.play('step', { volume: 0.35 + (f.y > 0.05 ? 0.15 : 0), rate: f.y > 0.05 ? 1 : 0.8 }); }
+    }
+    this.y += (f.y - this.y) * (1 - Math.exp(-dt * 16)); // smooth out steps
+    this.pose(Math.min(1, sp / 2.3) * (this.grounded ? 1 : 0));
+  }
+  pose(bob = 0) {
+    const c = this.app.camera;
+    c.position.set(this.feet.x, this.y + EYE + Math.sin(this.stepT * Math.PI * 2) * 0.018 * bob, this.feet.z);
+    c.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+  }
+}

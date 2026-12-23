@@ -1,0 +1,16 @@
+# Audio credits
+
+All recordings are CC0 (public domain dedication). Credit isn't required, but it's given here with thanks.
+
+| File(s) | Title | Author | License | Source |
+|---|---|---|---|---|
+| sfx/confirmation_*, error_*, drop_*, glass_*, bong_* | Interface Sounds | Kenney (kenney.nl) | CC0 | https://opengameart.org/content/interface-sounds |
+| sfx/bookPlace*, door*, creak*, cloth*, footstep* | 50 RPG Sound Effects | Kenney (kenney.nl) | CC0 | https://opengameart.org/content/50-rpg-sound-effects |
+| sfx/swish*.wav | Swishes Sound Pack | artisticdude | CC0 | https://opengameart.org/content/swishes-sound-pack |
+| sfx/wind.ogg | Wind Whoosh Loop | SketchMan3 | CC0 | https://opengameart.org/content/wind-whoosh-loop |
+
+## Not recordings
+
+The ambient music is "Red Horizon", the planet-view track from the author's own Martian Music project (`src/audio/songs2.js`), played live by `src/marsMusic.js`.
+
+The arrival sound (zoom, atmosphere break, landing, return to orbit) is played live by `src/entryAudio.js`. It is ported from the author's own Martian Music project (`src/audio/sfx.js` and `engine.js`).
