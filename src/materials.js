@@ -163,7 +163,7 @@ export function createMaterials(renderer) {
   };
 
   for (const k of ['uprightFront', 'uprightSide', 'navy', 'orange', 'zinc', 'plyFace', 'plyEdge', 'paint', 'poly']) patchPop(M[k]);
-  for (const k of ['plyFace', 'paint', 'poly']) patchSeeThrough(M[k]);
+  for (const k of ['plyFace', 'plyEdge', 'paint', 'poly', 'zinc']) patchSeeThrough(M[k]);
   M.depthPlain = makePopDepthMaterial(null);
   M.depthTear = makePopDepthMaterial(tear.alpha);
   M.depthRound = makePopDepthMaterial(round.alpha);

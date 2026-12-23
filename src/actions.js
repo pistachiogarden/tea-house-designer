@@ -38,6 +38,7 @@ const FITS = {
   shelf: ['lantern', 'jug', 'pump'],
   rack: ['wrap', 'curtain', 'canopy', 'string', 'shelf'], // fabric belongs to the steel, never to a floor
 };
+const WALL_FITS = { seating: ['couch', 'armchair'], furniture: ['table', 'bookshelf', 'shelving', 'whiteboard'], kitchen: ['sink', 'fridge'], fabric: ['wrap', 'curtain'], lights: ['lamp'] };
 export const SURFACE = { ground: 'Add here', floor: 'Floor', roof: 'On top', shelf: 'On the shelf', rack: 'Rack' };
 export function surfaceWheel(app, spot) {
   const fits = FITS[spot.kind], entry = ([id, name]) => ({ id, label: name, thumb: id, run: () => app.tools.putDown(id, spot) });
@@ -51,7 +52,38 @@ export function surfaceWheel(app, spot) {
     ? fits.map((id) => entry(CATALOG.flatMap((c) => c.items).find((it) => it[0] === id)))
     : CATALOG.filter((c) => fits[c.id]).map((c) => ({ id: c.id, label: c.id === 'fabric' ? 'Rugs and mats' : c.name, icon: c.id === 'fabric' ? 'rug' : c.icon, children: c.items.filter((it) => fits[c.id] === true || (fits[c.id].includes(it[0]) && (it[0] !== 'firepit' || fireOk(app.design, spot.x, spot.z)))).map(entry) }));
   if (spot.kind === 'ground') items.unshift({ id: 'whole', label: 'Whole building', icon: 'building', run: () => app.creator.open({ at: spot }) }, { id: 'rack', label: 'Rack bay', icon: 'rack', run: () => addItem(app, ['rack', '', 'bays', 'add']) });
+  // walls, beams and shelves are placed by pointing at the rack, so these pick up the tool
+  if (spot.kind === 'floor') for (const id of ['walls', 'structure']) {
+    const c = CATALOG.find((q) => q.id === id);
+    items.push({ id, label: c.name, icon: c.icon, children: c.items.filter((it) => it[0] !== 'rack').map((it) => ({ id: it[0], label: it[1], thumb: it[0], run: () => addItem(app, it) })) });
+  }
   return { title: SURFACE[spot.kind], items };
+}
+
+/** The things that fit where a piece of a building was clicked. Null when the click has no spot of its own, such as a door. */
+export function placeWheel(app, spot) {
+  if (!spot) return null;
+  if (spot.kind !== 'wall') return surfaceWheel(app, spot);
+  const pick = (id) => CATALOG.flatMap((c) => c.items).find((it) => it[0] === id);
+  const items = Object.entries(spot.cell ? WALL_FITS : { fabric: WALL_FITS.fabric }).map(([id, list]) => {
+    const c = CATALOG.find((q) => q.id === id);
+    return { id, label: c.name, icon: c.icon, children: list.map(pick).map(([k, name]) => ({ id: k, label: name, thumb: k, run: () => app.tools.putDown(k, spot) })) };
+  });
+  return { title: 'By this wall', items: items.length > 1 ? items : items[0].children };
+}
+/** The building a clicked piece belongs to, or null for furniture, fabric and open ground. */
+export function buildingOf(app, t) {
+  if (!t || t.type === 'prop' || t.type === 'cloth') return null;
+  const cell = cellOf(app, t);
+  return cell && { cell, cells: buildingAt(app.design, cell.i, cell.j) };
+}
+export function dropBuilding(app, cells) {
+  app.design.checkpoint();
+  removeBuilding(app.design, cells);
+  app.tools.selected = null;
+  app.edited('clear', { noCheckpoint: true });
+  app.audio.play('remove', { volume: 0.6 });
+  app.toast('Building removed. Ctrl+Z brings it back');
 }
 
 export const COLORED = new Set(['couch', 'armchair', 'stool', 'rug', 'floorchair', 'zafu', 'mat']);
@@ -138,13 +170,6 @@ export function actionsFor(app, t) {
       remove(() => { edit(() => { d.removeCell(c.i, c.j); d.syncGaps(); d.props = d.props.filter((p) => p.y < 1 || d.hasCell(Math.floor(p.x / T.PX), rowAt(d, p.z))); }, 'bays'); snd('remove', { volume: 0.6 }); });
       out[out.length - 1].label = 'Remove rack';
     }
-  }
-  const home = cellOf(app, t);
-  if (home) {
-    out.push({ id: 'building', label: 'Building', icon: 'building', children: [
-      { id: 'redo', label: 'Redesign', icon: 'dice', run: () => app.creator.open({ replace: buildingAt(d, home.i, home.j), cell: home }) },
-      { id: 'gone', label: 'Remove building', icon: 'trash', danger: true, run: () => { edit(() => removeBuilding(d, buildingAt(d, home.i, home.j)), 'clear'); snd('remove', { volume: 0.6 }); app.toast('Building removed. Ctrl+Z brings it back'); } },
-    ] });
   }
   return out;
 }

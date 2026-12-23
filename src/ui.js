@@ -1,9 +1,10 @@
-import { PAINTS, FABRICS, CLOTHS, HEIGHTS, DEPTHS, ftIn } from './config.js';
+import * as THREE from 'three';
+import { PAINTS, FABRICS, CLOTHS, HEIGHTS, DEPTHS, IN, ftIn } from './config.js';
 import { computeSpecs } from './exporter.js';
 import { PLANS, ROOMS } from './generator.js';
 import { PATTERNS } from './cloth.js';
 import { icon } from './icons.js';
-import { actionsFor, nameOf, currentItem, COLORED, STYLES } from './actions.js';
+import { actionsFor, buildingOf, placeWheel, nameOf, currentItem, COLORED, STYLES } from './actions.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -25,7 +26,7 @@ export class UI {
     document.addEventListener('pointerdown', (e) => {
       if (this.setOpen && !e.target.closest('#settings, #set-btn')) this.toggleSettings(false);
       if (this.pasteOpen && !e.target.closest('#seed-card')) this.togglePaste(false);
-      if (this.popId && !e.target.closest('#pop, #bar')) this.closePop();
+      if (this.popId && !e.target.closest('#pop, #bar-wrap')) this.closePop();
     }, true);
   }
   snd(name, volume = 0.4, o = {}) { this.app.audio.play(name, { volume, ...o }); }
@@ -43,17 +44,30 @@ export class UI {
     if (tool === 'create' && app.creator.replace) html = '<div class="bar-title"><b>Redesigning</b><span>Click a room to change just that one</span></div>' + btn({ id: 'done', label: 'Done', icon: 'close', showKey: 'Esc', run: () => app.creator.close() });
     else if (tool === 'create') html = '<div class="bar-title"><b>Choose a spot</b><span>Click the ground to move it</span></div>' + btn({ id: 'done', label: 'Cancel', icon: 'close', showKey: 'Esc', run: () => app.creator.close() });
     else if (tool === 'look' && !t) {
-      html = btn({ id: 'add', label: 'Add', icon: 'plus', run: () => app.openWheel('bar') }) + btn({ id: 'new', label: 'New building', icon: 'building', run: () => app.creator.open() });
+      html = '<div class="bar-hint">Left click to edit</div>';
     } else if (tool === 'look') {
       const n = nameOf(app, t), acts = actionsFor(app, t);
       html = `<div class="bar-title"><b>${esc(n.name || '')}</b><span>${n.size}</span></div><i class="bar-sep"></i>${acts.map((a) => btn({ ...a, dot: a.id === 'color' ? a.cur : a.id === 'paint' ? (a.children.find((c) => c.on) || {}).color : null })).join('')}${btn({ id: 'done', label: 'Close', icon: 'close', key: 'Esc', run: () => { T.selected = null; this.closePop(); this.renderBar(); } })}`;
     } else html = this.toolBar(btn);
     bar.innerHTML = html;
+    // a piece of a building also offers the two bigger choices, on their own above the bar
+    const home = t && buildingOf(app, t), top = $('#bar-top');
+    top.innerHTML = home ? btn({ id: 'place', label: 'Place objects', icon: 'sofa', run: () => this.placeObjects() }) + btn({ id: 'design', label: 'Design building', icon: 'building', run: () => app.creator.open({ replace: home.cells, cell: home.cell }) }) : '';
+    top.classList.toggle('hidden', !home);
+    top.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => this.act(b.dataset.a)));
     bar.classList.toggle('sel', tool !== 'look' || !!t);
+    bar.classList.toggle('hint', tool === 'look' && !t);
     bar.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => this.act(b.dataset.a)));
     if (this.popId) { if (this.lists[this.popId]) this.drawPop(); else this.closePop(true); }
     const sig = tool + (t ? t.id : '');
-    if (sig !== this._barSig) { this._barSig = sig; bar.classList.remove('swap'); void bar.offsetWidth; bar.classList.add('swap'); }
+    if (sig !== this._barSig) { this._barSig = sig; for (const el of [bar, top]) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); } }
+  }
+  /** The wheel of things that fit where the piece was clicked. Without such a spot: everything, to place by hand. */
+  placeObjects() {
+    const app = this.app, spot = app.tools.placeSpot(), w = placeWheel(app, spot);
+    if (!w) { app.openWheel('bar'); return; }
+    const p = new THREE.Vector3(spot.x, spot.y, spot.z).multiplyScalar(IN).project(app.camera), seen = p.z < 1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1;
+    app.wheel.open(seen ? ((p.x + 1) / 2) * innerWidth : innerWidth / 2, seen ? ((1 - p.y) / 2) * innerHeight : innerHeight / 2, w, true);
   }
   /** Name and options of the item in hand. */
   toolBar(btn) {
@@ -132,7 +146,7 @@ export class UI {
       <section>
         ${row('sound', 'Music', '<input type="range" id="music-vol" min="0" max="1" step="0.01"><button class="ib" id="mute-btn" title="Mute (M)"></button>')}
         ${row('eye', 'Quality', '<div class="seg" id="quality-seg"><button data-q="low">Low</button><button data-q="high" class="on">High</button><button data-q="ultra">Ultra</button></div>')}
-        ${row('building', 'See-through roof', sw('see-sw'), 'C')}
+        ${row('building', 'See-through walls and roof', sw('see-sw'), 'C')}
         ${row('table', 'Floor grid', sw('grid-sw'), 'G')}
         ${row('sun', 'Time moves by itself', sw('time-sw'), 'T')}
         ${row('focus', 'Snap', '<select id="snap-sel"><option value="0">Off</option><option value="3">3″</option><option value="6">6″</option><option value="12">1′</option><option value="24">2′</option></select>')}

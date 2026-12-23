@@ -202,9 +202,14 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
 .keys kbd { justify-self: start; color: var(--ink); }
 
 /* ---------------- bottom bar ---------------- */
-#bar-wrap { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: calc(100vw - 24px); transition: opacity 0.4s, transform 0.6s var(--spring); }
+#bar-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); max-width: calc(100vw - 24px); transition: opacity 0.4s, transform 0.6s var(--spring); }
 #bar { position: relative; display: flex; align-items: center; gap: 3px; padding: 6px; border-radius: 18px; }
-#bar.swap { animation: swap 0.4s var(--spring); }
+#bar.hint { padding: 9px 18px; border-radius: 14px; pointer-events: none; }
+.bar-hint { font-size: 13.5px; color: var(--ink-soft); white-space: nowrap; }
+#bar-top { position: relative; display: flex; gap: 3px; padding: 6px; border-radius: 18px; }
+#bar-top.hidden { display: none; }
+#bar-top .ab { font-weight: 600; }
+:is(#bar, #bar-top).swap { animation: swap 0.4s var(--spring); }
 @keyframes swap { from { transform: translateY(12px) scale(0.97); opacity: 0.4; } }
 .ab { display: flex; align-items: center; gap: 9px; height: 44px; padding: 0 13px; border-radius: 12px; font-size: 14px; white-space: nowrap; transition: background 0.15s; }
 .ab:hover, .ab.on { background: var(--fill-2); }
@@ -295,12 +300,14 @@ body.in-menu #labels { opacity: 0; }
 :is(body.walking, body.landing) #bar-wrap { transform: translateX(-50%) translateY(50px); }
 #m-rooms { margin-top: 10px; }
 #m-rooms.hidden { display: none; }
-@media (max-width: 1180px) { .ab span { display: none; } .ab kbd { display: none; } .ab.primary span, #bar:not(.sel) .ab span { display: inline; } }
+@media (max-width: 1180px) { .ab span { display: none; } .ab kbd { display: none; } .ab.primary span, #bar-top .ab span, #bar:not(.sel) .ab span { display: inline; } }
 @media (max-width: 760px) { #time-bar { grid-template-columns: auto 74px 110px; } #time-chips button { font-size: 0; gap: 0; } #seed-card { top: 76px; } }
-@media (prefers-reduced-motion: reduce) { .w-body, .w-item, #bar.swap, #pop, #settings, #settings.show, #creator, #creator.show { animation: none; transition-duration: 0.01s; } }
+@media (prefers-reduced-motion: reduce) { .w-body, .w-item, #bar.swap, #bar-top.swap, #pop, #settings, #settings.show, #creator, #creator.show { animation: none; transition-duration: 0.01s; } }
 
 .two { display: grid; grid-template-columns: 1fr auto; gap: 8px; margin-top: 18px; }
 #creator .two .cta { margin: 0; display: flex; align-items: center; justify-content: center; gap: 9px; }
+.cr-drop { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; margin-top: 10px; padding: 11px; border-radius: 12px; font-size: 13.5px; color: var(--ink-soft); }
+.cr-drop:hover { background: var(--fill-2); }
 .two .ghost { padding: 13px 20px; }
 #creator.aside { left: auto !important; right: 20px; }
 /* the centred settings panel sits above everything else on screen */

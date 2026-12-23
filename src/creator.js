@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { icon } from './icons.js';
 import { ROOMS } from './generator.js';
 import { LAYOUTS } from './teaGenerator.js';
+import { dropBuilding } from './actions.js';
 import { SIZES, findSpot, boxOf, buildingAt, roomAt, shapeOf, canAdd } from './buildings.js';
 import { ftIn, levelTop } from './config.js';
 import { rowAt, rowRange, isTea } from './layout.js';
@@ -35,8 +36,9 @@ export class Creator {
     // beside the mouse, but never over the spot it points at
     const W = 348, right = (m.x ?? innerWidth / 2) + 70;
     this.el.style.left = `${right + W < innerWidth - 16 ? right : Math.max(16, (m.x ?? 0) - W - 70)}px`;
+    clearTimeout(this._t);
+    this.el.classList.remove('hidden'); // first, or it has no height to place it by
     this.place();
-    this.el.classList.remove('hidden');
     requestAnimationFrame(() => this.el.classList.add('show'));
     app.audio.play('open', { volume: 0.45 });
     app.audio.play('swish', { volume: 0.2, rate: 1.1 });
@@ -59,7 +61,9 @@ export class Creator {
     if (!this.room) this.whole = true;
   }
   place() {
-    const h = this.el.querySelector('.cr-in').offsetHeight, y = (this.app.tools.mouse.y ?? innerHeight / 2) - 120;
+    // the height it is growing to, not the one it has halfway through unfolding
+    const box = this.el.querySelector('.cr-in'), more = box.querySelector('.cr-more'), full = box.scrollHeight - more.offsetHeight + (more.classList.contains('open') ? more.firstElementChild.scrollHeight : 0);
+    const h = Math.min(full, innerHeight - 104), y = (this.app.tools.mouse.y ?? innerHeight / 2) - 120;
     this.el.classList.toggle('aside', !!this.replace); // leave the building in view
     this.el.style.top = `${Math.max(84, Math.min(innerHeight - h - 20, y))}px`;
   }
@@ -120,18 +124,19 @@ export class Creator {
         <div class="chips">${ROOMS.map(([v, n]) => `<button data-room="${v}" class="${(one ? this.roomWants : rooms).has(v) ? 'on' : ''}">${n}</button>`).join('')}</div>
         <label class="fl"><span>Seed</span><span class="seedbox"><input data-seed type="text" spellcheck="false" value="${this.seed.replace(/[&"<>]/g, '')}"><button class="ib" data-dice title="Shuffle the name">${icon('dice', 18)}</button></span></label>
         ${this.fresh && app.design.cells.size ? '<div class="note">This build uses another rack grid, so Create starts a fresh site. Ctrl+Z brings the old one back.</div>' : ''}
-        ${fixed ? `<div class="two"><button class="cta" data-create>${icon('dice', 19)}Shuffle</button><button class="pill ghost" data-done>Done</button></div>` : '<button class="cta" data-create>Create</button>'}` : ''}</div></div></div>`;
+        ${fixed ? `<div class="two"><button class="cta" data-create>${icon('dice', 19)}Shuffle</button><button class="pill ghost" data-done>Done</button></div>` : '<button class="cta" data-create>Create</button>'}` : ''}</div></div>${this.replace && this.whole ? `<button class="cr-drop danger" data-drop>${icon('trash', 17)}Remove building</button>` : ''}</div>`;
     const $$ = (s) => this.el.querySelectorAll(s), snd = (n, v = 0.4) => app.audio.play(n, { volume: v });
     this.el.querySelector('[data-x]').onclick = () => this.close();
     $$('[data-rep]').forEach((b) => (b.onclick = () => { this.replace = b.dataset.rep === '1'; if (this.replace) { this.cell = this.under[0]; this.whole = true; this.startRedesign(); } snd('toggle'); this.render(); setTimeout(() => this.isOpen && this.place(), 280); }));
     $$('[data-whole]').forEach((b) => (b.onclick = () => { this.whole = b.dataset.whole === '1'; snd('toggle'); this.render(); }));
     const done = this.el.querySelector('[data-done]'); if (done) done.onclick = () => this.close();
+    const drop = this.el.querySelector('[data-drop]'); if (drop) drop.onclick = () => { const cells = this.under; this.close(true); dropBuilding(app, cells); };
     $$('[data-w]').forEach((b) => (b.onclick = () => {
       const first = !this.w;
       this.w = +b.dataset.w;
       if (!LAYOUTS[this.w][this.layout]) this.layout = 'any';
       snd('select'); this.render();
-      if (first) { const m = this.el.querySelector('.cr-more'); m.classList.remove('open'); void m.offsetHeight; m.classList.add('open'); snd('open', 0.3); setTimeout(() => this.isOpen && this.place(), 280); }
+      if (first) { const m = this.el.querySelector('.cr-more'); m.classList.remove('open'); void m.offsetHeight; m.classList.add('open'); snd('open', 0.3); this.place(); }
     }));
     $$('[data-room]').forEach((b) => (b.onclick = () => { const set = one ? this.roomWants : rooms; set[set.has(b.dataset.room) ? 'delete' : 'add'](b.dataset.room); b.classList.toggle('on'); if (!one) app.saveRooms(); snd('toggle'); }));
     const sel = this.el.querySelector('[data-layout]'), inp = this.el.querySelector('[data-seed]'), go = this.el.querySelector('[data-create]');

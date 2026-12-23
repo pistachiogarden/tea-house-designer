@@ -4,13 +4,15 @@ import { slotKey } from './design.js';
 import { isTea, isRack, frontZ, backZ, pitchOf, faceOrigin, teaDeckSheets, teaJoists, deckLift } from './layout.js';
 import { hashString } from './rng.js';
 import { popUniforms } from './materials.js';
+import { markOut, outOf } from './seethrough.js';
 
 // ---------------------------------------------------------------------------
 // Geometry accumulator: oriented boxes with custom UVs, vertex colors, pop pivots and pick ranges.
 // ---------------------------------------------------------------------------
+let CUR_OUT = null; // which way is out, while the sheets of an outside wall are emitted
 let CUR_KEY = null; // birth key of the element being emitted (set by StructureBuilder.birth)
 class Accum {
-  constructor() { this.pos = []; this.nrm = []; this.uv = []; this.col = []; this.pop = []; this.anim = []; this.idx = []; this.ranges = []; this.vcount = 0; }
+  constructor() { this.pos = []; this.nrm = []; this.uv = []; this.col = []; this.pop = []; this.anim = []; this.out = []; this.idx = []; this.ranges = []; this.vcount = 0; }
   begin(ref) { this._start = this.idx.length / 3; this._ref = ref; this._key = CUR_KEY; }
   end() { const s = this._start, e = this.idx.length / 3; if (e > s && this._ref) this.ranges.push([s, e, this._ref, this._key]); }
   quad(c, n, t1, t2, h1, h2, uvs, color, pop) {
@@ -24,6 +26,7 @@ class Accum {
       this.col.push(color.r, color.g, color.b);
       this.pop.push(pop[0], pop[1], pop[2], pop[3]);
       this.anim.push(pop[4] || 0, pop[5] || 0, pop[6] || 0);
+      this.out.push(CUR_OUT ? CUR_OUT[0] : 0, CUR_OUT ? CUR_OUT[1] : 0);
     }
     this.idx.push(b, b + 1, b + 2, b, b + 2, b + 3);
     this.vcount += 4;
@@ -36,6 +39,7 @@ class Accum {
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.setAttribute('aPop', new THREE.Float32BufferAttribute(this.pop, 4));
     g.setAttribute('aAnim', new THREE.Float32BufferAttribute(this.anim, 3));
+    g.setAttribute('aOut', new THREE.Float32BufferAttribute(this.out, 2));
     g.setIndex(this.vcount > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
     g.computeBoundingSphere();
     g.computeBoundingBox();
@@ -300,8 +304,14 @@ export class StructureBuilder {
       else { cx = fo.x + off; cz = fo.z + s.u + s.w / 2; plane = 'x'; }
       const cy = s.v + s.h / 2 + 0.25;
       if (p.type === 'open') continue;
-      if (p.type === 'wall') this.sheets.set(key, { cx, cy, cz, plane, w: s.w, h: s.h });
-      if (p.type === 'door') { liveDoors.add(key); this.ensureDoor(p, key, cx, cy, cz, plane, s); continue; }
+      const out = outOf(p.axis, ...d.faceCells(p.axis, p.a, p.b));
+      if (p.type === 'wall') this.sheets.set(key, { cx, cy, cz, plane, w: s.w, h: s.h, out });
+      if (p.type === 'door') {
+        liveDoors.add(key); this.ensureDoor(p, key, cx, cy, cz, plane, s);
+        this.doors.find((q) => q.key === key).pivot.traverse((o) => o.isMesh && markOut(o.geometry, out));
+        continue;
+      }
+      CUR_OUT = out;
       const pop = this.birth('panel:' + key + ':' + p.type + ':' + p.side, [cx, s.v, cz], 3, plane === 'z' ? 0 : 1, p.side);
       if (p.type === 'window') {
         this.sheet(A, ref, key, cx, cy, cz, plane, s.w, s.h, 'poly', pop);
@@ -322,6 +332,7 @@ export class StructureBuilder {
         this.sheet(A, ref, key, cx, cy, cz, plane, s.w, s.h, paint && paint.color ? paint.color : null, pop, s.orient === 'h');
       }
     }
+    CUR_OUT = null;
     // remove stale doors
     this.doors = this.doors.filter((dr) => {
       if (liveDoors.has(dr.key)) return true;
@@ -371,7 +382,7 @@ export class StructureBuilder {
   spawnGhost(mesh, gone) {
     const ranges = mesh.userData.ranges || [];
     const src = mesh.geometry, idx = src.index.array;
-    const names = ['position', 'normal', 'uv', 'color', 'aPop', 'aAnim'];
+    const names = ['position', 'normal', 'uv', 'color', 'aPop', 'aAnim', 'aOut'];
     const out = Object.fromEntries(names.map((n) => [n, []]));
     const now = this.now();
     for (const [s, e, , key] of ranges) {

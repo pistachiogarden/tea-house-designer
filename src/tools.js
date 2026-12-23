@@ -54,6 +54,7 @@ export class ToolController {
   setSub(id) { this.sub[this.tool] = id; this.cancel(); this.updateGhost(); }
   /** Each tool stores a different hover shape: never let one tool read another's. */
   resetHover() {
+    this.over = null; this.lift = null;
     this.hover = null; this.hoverProp = null; this.hoverRug = false; this.pressProp = null; this.drag = null;
     this.app.ui.tag(null);
   }
@@ -160,15 +161,16 @@ export class ToolController {
     this.setRay(e);
     const sweeps = ['bays', 'decks', 'walls', 'paint', 'fabric'].includes(this.tool) || (this.tool === 'furnish' && this.currentSub() === 'mat');
     const stroke = (!!e.shiftKey && sweeps && !this.brushing()) || (this.brushing() && !!this.wallAt());
-    return (this.press = { e, stroke, grab: stroke ? null : this.grabAt(), mode: stroke ? 'stroke' : 'click' });
+    return (this.press = { e, stroke, grab: stroke ? null : this.grabAt(), lit: this.tool === 'look' && !stroke ? this.levelUnder() : null, mode: stroke ? 'stroke' : 'click' });
   }
   /** Asked by the camera on every plain left press. */
-  leftOrbits(e) { const p = this.pressFor(e); return !p.stroke && !p.grab; }
+  leftOrbits(e) { const p = this.pressFor(e); return !p.stroke && !p.grab && !p.lit; }
 
   pointerMove(e) {
     this.setRay(e);
     const m = this.mouse, p = this.press;
     if (m.down) m.moved = Math.max(m.moved, Math.hypot(e.clientX - m.sx, e.clientY - m.sy));
+    if (m.down && p && p.lit && !p.grab) return; // a press on a lit-up roof or beam is always a click, however much the hand moves
     if (m.down && p && p.mode === 'click' && m.moved > 5) {
       p.mode = p.grab ? 'grab' : 'orbit';
       if (p.grab) this.startGrab(p.grab);
@@ -177,7 +179,7 @@ export class ToolController {
     if (m.down && p && p.mode === 'orbit') return; // the camera has it
     if (m.down && p && p.mode === 'grab') { this.moveGrab(); return; }
     this.call('move_', e);
-    if (!e.buttons) this.app.renderer.domElement.style.cursor = this.grabAt() ? 'grab' : this.tool === 'look' && this.thingIsDoor() ? 'pointer' : '';
+    if (!e.buttons) this.app.renderer.domElement.style.cursor = this.grabAt() ? 'grab' : this.tool === 'look' && (this.over || this.thingIsDoor()) ? 'pointer' : '';
   }
   pointerUp(e) {
     this.setRay(e);
@@ -190,7 +192,9 @@ export class ToolController {
     this.mouse.down = true; this.call('move_', e);
     if (!p || p.mode === 'click') this.call('down_', e);
     this.mouse.down = false;
+    this.pressed = p && p.lit;
     this.call('up_', e);
+    this.pressed = null;
   }
 
   // ------------------------------------------------------------------ grabbing things (any tool)
@@ -202,6 +206,8 @@ export class ToolController {
   grabAt() {
     if (this.tool === 'create') return null;
     try {
+      const held = this.lifting() && this.levelUnder(); // while its height is being set, all of it is a handle
+      if (held && this.sameLevel(held, this.lift)) return { kind: 'level', cell: held.cell, lv: held.lv, point: held.point };
       const s = this.pickStructure(), pp = this.pickProp();
       const glass = s && s.ref.kind === 'panel' && (this.d.panels.get(s.ref.key) || {}).type === 'window';
       if (pp && (!s || glass || pp.dist <= s.dist)) {
@@ -451,6 +457,7 @@ export class ToolController {
     return true;
   }
   wheel(e) {
+    if (this.tool === 'look' && !this.drag && !this.carry && this.lifting()) { this.wheelLift(e); return true; }
     const P = this.press;
     if (this.mouse.down && P && P.mode === 'click' && P.grab && P.grab.kind === 'prop') { P.mode = 'grab'; this.startGrab(P.grab); } // held but not moved yet
     if (this.carry) { this.turnCarry(e); return true; }
@@ -523,11 +530,75 @@ export class ToolController {
     if (this.tool === 'look') { const b = this.selectedBox(); if (b) return b; }
     return this.mouse.x === undefined ? null : this.thingBox(this.thingAtCursor());
   }
+  // ---- height adjustment: a click on any beam that is not a floor beam, or on the rim of a roof
+  /** The level whose beams, or whose outer edge, are under the cursor. A roof you look through still has its rim. */
+  levelUnder() {
+    for (const h of this.ray.intersectObjects(this.app.builder.pickables(), false)) {
+      const ref = h.object.userData.pick && h.object.userData.pick(h.faceIndex);
+      if (!ref) continue;
+      const L = this.levelFromRef(ref), point = h.point.clone().divideScalar(IN);
+      if (!L || this.d.isFloor(L.cell, L.lv) || (ref.kind === 'deck' && !this.onRim(L, point, h.face.normal))) { if (seenThrough(h, this.app.camera)) continue; return null; }
+      const pp = this.pickProp(), cl = this.pickCloth();
+      return (pp && pp.dist <= h.distance) || (cl && cl.dist <= h.distance) ? null : { ...L, point };
+    }
+    return null;
+  }
+  /** Outline of a whole level in inches, however many racks it spans. */
+  levelRect({ cell, lv }) {
+    const rows = this.d.levelGroup(cell, lv).map((g) => rowRange(this.d, g.cell.j)), x0 = cell.i * this.PX;
+    return { x0, x1: x0 + this.PX, z0: Math.min(...rows.map((r) => r[0])), z1: Math.max(...rows.map((r) => r[1])) };
+  }
+  onRim(L, p, n) {
+    if (Math.abs(n.y) < 0.5) return true; // the edge of the plywood itself
+    if (levelTop(L.lv.hole) - levelTop(L.cell.levels[0].hole) < 66) return false; // shelves and desks: things go on top
+    const r = this.levelRect(L);
+    return Math.min(p.x - r.x0, r.x1 - p.x, p.z - r.z0, r.z1 - p.z) < 8;
+  }
+  sameLevel(a, b) { return a.lv === b.lv || this.d.levelGroup(a.cell, a.lv).some((g) => g.lv === b.lv); }
+  /** Is a height being adjusted, and is that level still there and selected? */
+  lifting() {
+    const L = this.lift;
+    if (L && !(this.selected && this.d.getCell(L.cell.i, L.cell.j) === L.cell && L.cell.levels.includes(L.lv))) this.lift = null;
+    return this.lift;
+  }
+  wheelLift(e) {
+    const { cell, lv } = this.lift, by = e.deltaY || e.deltaX;
+    this._wheelAcc = (Math.sign(this._wheelAcc || 0) === Math.sign(by) ? this._wheelAcc : 0) + (e.deltaMode ? by * 34 : by);
+    if (Math.abs(this._wheelAcc) < 40) return; // trackpads send many tiny steps
+    this._wheelAcc = 0;
+    const up = by < 0, next = e.shiftKey ? this.heightPresets(cell).map((p) => p.hole).filter((h) => (up ? h > lv.hole : h < lv.hole)) : [lv.hole + (up ? 1 : -1)];
+    if (!next.length) return;
+    if (!this.lift.saved) this.d.checkpoint(); // one undo step for the whole adjustment
+    if (this.moveLevel(cell, lv, up ? Math.min(...next) : Math.max(...next))) {
+      this.lift.saved = true;
+      this.app.edited('beam', { noPop: true, noCheckpoint: true });
+      this.selectLevel(cell, lv, 'beam');
+    } else if (!this.lift.saved) this.d.undoStack.pop();
+  }
+  /** Light up every beam of a level and the box around it, also where something is in front. */
+  glow(o, { cell, lv }, strong) {
+    const top = levelTop(lv.hole), r = this.levelRect({ cell, lv }), c = '#ff9a4a';
+    for (const g of this.d.levelGroup(cell, lv)) for (const [on, z] of [[g.lv.front, frontZ(this.d, g.cell.j)], [g.lv.back, backZ(this.d, g.cell.j)]]) if (on) o.box(V(r.x0 + 1.5, top - BEAM_H, z - 1.2), V(r.x1 - 1.5, top + 0.2, z + 1.2), c, strong ? 0.85 : 0.7, true);
+    o.box(V(r.x0 - 1.5, top - BEAM_H - 0.5, r.z0 - 1.5), V(r.x1 + 1.5, top + PLY_T + 0.5, r.z1 + 1.5), c, 0.12, true);
+    for (const [x0, x1, z0, z1] of [[r.x0, r.x1, r.z0, r.z0], [r.x0, r.x1, r.z1, r.z1], [r.x0, r.x0, r.z0, r.z1], [r.x1, r.x1, r.z0, r.z1]]) o.box(V(x0 - 1.5, top - BEAM_H - 0.5, z0 - 1.5), V(x1 + 1.5, top + PLY_T + 0.5, z1 + 1.5), c, strong ? 0.7 : 0.5, true);
+  }
+  move_look() { this.over = this.mouse.down ? null : this.levelUnder(); }
+
   frame_look(o) {
     this.app.ui.tag(null);
+    const lift = this.lifting(), over = !this.mouse.down && !this.app.wheel.isOpen && this.over;
+    if (over && this.d.getCell(over.cell.i, over.cell.j) === over.cell && over.cell.levels.includes(over.lv) && !(lift && this.sameLevel(over, lift))) {
+      this.glow(o, over);
+      if (!lift) this.app.ui.tag('Click to change its height', this.mouse);
+    }
+    if (lift) {
+      this.glow(o, lift, true);
+      const { sum } = this.heightLine(o, lift.cell, lift.lv);
+      if (!this.app.wheel.isOpen) this.app.ui.tag(`Height<div class="sub-l">${this.heightNote(lift.cell, lift.lv.hole)}<br>${sum}<br>scroll or drag to move it · click away to finish</div>`, this.mouse);
+    }
     const b = this.selectedBox(), t = this.selected, sig = t ? t.id + '|' + this.app.version : '';
     if (sig !== this._sel) { this._sel = sig; this.app.ui.renderBar(); }
-    if (!b) return;
+    if (!b || lift) return;
     const L = levelOf(this.app, t), obj = t.type === 'element' ? null : this.thingObject(t);
     if (obj) {
       // furniture, doors and cloth get a line around their shape, once they have stopped moving
@@ -597,13 +668,29 @@ export class ToolController {
     this.app.audio.play(type === 'window' ? 'glass' : type === 'door' ? 'creak' : 'wood', { volume: 0.7 });
   }
   up_look() {
-    if (this.mouse.moved > 5) return;
-    const t = this.thingAtCursor();
+    if (this.mouse.moved > 5 && !this.pressed) return;
+    const t = this.thingAtCursor(), again = !this.app.wheel.dismissed; // the click that closes a wheel does not open the next one
+    const level = again && (this.pressed || this.levelUnder()), was = this.lifting();
+    if (level) { // straight into height adjustment, without a wheel in the way
+      if (was && this.sameLevel(level, was)) return;
+      const at = levelOf(this.app, t);
+      this.selectLevel(level.cell, level.lv, 'beam');
+      this.spot = at && at.lv === level.lv ? this.spotFor(t) : null;
+      this.lift = { cell: level.cell, lv: level.lv };
+      this.app.audio.play('pop', { volume: 0.3, rate: 0.8 });
+      this.app.ui.renderBar();
+      return;
+    }
+    if (was) { // a click anywhere else ends it, and does nothing more
+      this.lift = null; this.selected = null;
+      this.app.audio.play('confirm', { volume: 0.3 });
+      this.app.ui.renderBar();
+      return;
+    }
     if (t && !(this.selected && this.selected.id === t.id)) this.app.audio.play('select', { volume: 0.3 });
-    this.selected = t;
-    const again = !this.app.wheel.dismissed; // the click that closes a wheel does not open the next one
+    this.selected = t; this.spot = t && this.spotFor(t);
     if (!t) { const was = this.app.focused; this.app.releaseFocus(); if (was) return; } // the first click away from a close-up only zooms back out
-    const g = !t && this.ground(), spot = again && (t ? this.spotFor(t) : g && Math.hypot(g.x, g.z) < 3000 ? { kind: 'ground', x: g.x, y: 0, z: g.z } : null);
+    const g = !t && this.ground(), spot = again && (t ? this.spot : g && Math.hypot(g.x, g.z) < 3000 ? { kind: 'ground', x: g.x, y: 0, z: g.z } : null);
     if (!t && !spot) return;
     if (spot) { this.app.ui.renderBar(); this.app.wheel.open(this.mouse.x, this.mouse.y, surfaceWheel(this.app, spot), true); return; }
     const s = this.pickStructure();
@@ -632,7 +719,17 @@ export class ToolController {
     const { cell, lv } = L, top = levelTop(lv.hole) + PLY_T, up = levelTop(lv.hole) - levelTop(cell.levels[0].hole), below = s.normal.y < -0.5;
     if (below) return null; // nothing stands on an underside
     const kind = this.d.isFloor(cell, lv) ? 'floor' : up > 66 ? 'roof' : 'shelf';
-    return { kind, cell, y: top, x: s.point.x, z: s.point.z };
+    return { kind, cell, lv, y: top, x: s.point.x, z: s.point.z };
+  }
+  /** Where the selected piece was clicked, if things can still go there. A shelf may have moved since. */
+  placeSpot() {
+    const s = this.spot, d = this.d;
+    if (!s || !this.selected) return null;
+    if (s.cell && d.getCell(s.cell.i, s.cell.j) !== s.cell) return null;
+    if (!s.lv) return s;
+    if (!s.cell.levels.includes(s.lv) || !s.lv.deck) return null;
+    const top = levelTop(s.lv.hole);
+    return { ...s, y: top + PLY_T, kind: s.kind === 'floor' ? 'floor' : top - levelTop(s.cell.levels[0].hole) > 66 ? 'roof' : 'shelf' };
   }
   /** Put an item from the wheel where the click was: in the room, clear of other things, facing the camera. */
   putDown(id, spot) {

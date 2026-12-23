@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { IN, PLY_T } from './config.js';
+import { patchSeeThrough, markOut } from './seethrough.js';
 
 /**
  * Free painting on wall sheets. Every sheet face keeps its own brush strokes ("panel key|side"), in quarter inches from
@@ -22,6 +23,7 @@ export class MuralLayer {
       const s = sheets.get(k);
       if (!s) continue;
       const place = `${s.cx},${s.cy},${s.cz},${s.plane},${s.w},${s.h}`, it = this.items.get(key);
+      if (it) markOut(it.mesh.geometry, s.out);
       if (it && it.place === place && it.strokes === strokes) continue;
       if (it) this.drop(key);
       this.make(key, s, place, strokes);
@@ -42,7 +44,8 @@ export class MuralLayer {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
     g.setIndex((s.plane === 'z') === f > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]);
-    const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }));
+    markOut(g, s.out);
+    const mesh = new THREE.Mesh(g, patchSeeThrough(new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
     mesh.receiveShadow = true; mesh.renderOrder = 1;
     this.group.add(mesh);
     const it = { mesh, map, ctx: c.getContext('2d'), place, strokes, H: s.h };

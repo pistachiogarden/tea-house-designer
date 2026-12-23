@@ -46,7 +46,7 @@ export class Overlay {
 
   label(p, text, cls = '') { this.labelQueue.push({ p: p.clone(), text, cls }); }
 
-  box(min, max, color = '#7fe0a0', opacity = 0.22) {
+  box(min, max, color = '#7fe0a0', opacity = 0.22, through = false) {
     let b = this.boxes[this.boxN];
     if (!b) {
       const mesh = new THREE.Mesh(this.boxGeo, new THREE.MeshBasicMaterial({ transparent: true, depthWrite: false }));
@@ -64,6 +64,7 @@ export class Overlay {
     b.mesh.scale.set(Math.max(0.01, (max.x - min.x)) * IN, Math.max(0.01, (max.y - min.y)) * IN, Math.max(0.01, (max.z - min.z)) * IN);
     b.mesh.material.color.set(color);
     b.mesh.material.opacity = opacity;
+    b.mesh.material.depthTest = !through; // through: also shows where something is in front
     b.edges.material.color.set(color);
     b.edges.material.opacity = Math.min(1, opacity * 3.2);
   }

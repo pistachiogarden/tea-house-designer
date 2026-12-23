@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { patchSeeThrough } from './seethrough.js';
+import { patchSeeThrough, markOut, outOf } from './seethrough.js';
 import { IN, POST } from './config.js';
 import { clothSpot } from './layout.js';
 import { popUniforms } from './materials.js';
@@ -65,7 +65,7 @@ export function clothMaterial(M, hex, pattern = 0) {
   }
   return mats.get(k);
 }
-const ropeMat = (M) => (M.clothRope ||= new THREE.MeshStandardMaterial({ color: '#e9d9b4', roughness: 0.9 }));
+const ropeMat = (M) => (M.clothRope ||= patchSeeThrough(new THREE.MeshStandardMaterial({ color: '#e9d9b4', roughness: 0.9 })));
 
 // ---------------------------------------------------------------- shapes
 /** A sheet of (nu+1) x (nv+1) points. at(u, v) → [x, y, z, sway], uv(u, v) in inches. */
@@ -168,16 +168,24 @@ export class ClothLayer {
     g.position.set(sp.x, sp.y1, sp.z);
     return g;
   }
+  /** Fabric on an outside wall opens up together with the wall. */
+  outside(key) {
+    const d = this.design, [kind, a, j, t] = key.split('|').map((v, i) => (i ? +v : v));
+    if (kind === 'w' || kind === 'g') return outOf('x', d.getCell(a - 1, j), d.getCell(a, j));
+    return kind === 'c' ? (t ? outOf('z', d.getCell(a, j), d.getCell(a, j + 1)) : outOf('z', d.getCell(a, j - 1), d.getCell(a, j))) : null;
+  }
   rebuild(instant = false) {
     const live = new Set(), now = performance.now() / 1000;
     for (const [key, c] of this.design.cloths) {
       const sp = clothSpot(this.design, key);
       if (!sp) continue;
       live.add(key);
-      const shape = JSON.stringify([sp, c.variant]), sig = shape + c.color + c.pattern, was = this.items.get(key);
+      const shape = JSON.stringify([sp, c.variant]), sig = shape + c.color + c.pattern, was = this.items.get(key), mark = (g) => g.traverse((m) => m.isMesh && markOut(m.geometry, this.outside(key)));
+      if (was) mark(was.group);
       if (was && was.sig === sig) continue;
       if (was) this.drop(key);
       const group = this.build(sp, c);
+      mark(group);
       this.group.add(group);
       // a new colour just appears; new cloth unrolls
       this.items.set(key, { group, sig, shape, kind: sp.kind, born: instant || (was && was.shape === shape) ? -100 : now });

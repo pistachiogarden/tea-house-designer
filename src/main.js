@@ -396,7 +396,7 @@ class App {
     this.ui.syncGrid();
     audio.play('toggle', { volume: 0.4 });
   }
-  /** Look through the ceiling from above while building. */
+  /** Look into the building through its roof and near walls. */
   setSeeThrough(on) {
     this.settings.seeThrough = !!on;
 
@@ -649,6 +649,7 @@ class App {
       this.menu.setMouse(e.clientX, e.clientY);
       if (this.state === 'build' && !this.walk && e.target === el) this.tools.pointerMove(e);
     });
+    el.addEventListener('pointerleave', () => { this.tools.over = null; });
     window.addEventListener('pointerup', (e) => { if (this.state === 'build' && !this.walk) this.tools.pointerUp(e); });
     el.addEventListener('wheel', (e) => {
       if (this.state !== 'build') return;
