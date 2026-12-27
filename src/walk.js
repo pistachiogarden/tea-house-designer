@@ -76,10 +76,16 @@ export class Walker {
 
   /** The door under the crosshair, within reach. */
   interact() {
-    const { builder, camera, audio } = this.app;
+    const { builder, camera, audio, decor } = this.app;
     this.ray.setFromCamera(new THREE.Vector2(0, 0), camera);
     this.ray.far = 3;
     const h = this.ray.intersectObjects(builder.pickables(), false)[0];
+    const near = this.ray.intersectObjects(decor.pickables(), true).find((q) => q.object.isMesh && q.object.visible), door = near && near.object.userData.trailerDoor;
+    if (door && !(h && h.distance < near.distance)) {
+      door.open = !door.open;
+      audio.play(door.open ? 'doorOpen' : 'doorClose', { volume: 0.7 });
+      return;
+    }
     const ref = h && h.object.userData.pick && h.object.userData.pick(h.faceIndex);
     if (!ref || ref.kind !== 'door') return;
     const r = builder.toggleDoor(ref.key);
@@ -103,9 +109,10 @@ export class Walker {
     let best = null;
     for (const s of seatsOf(it.obj)) {
       const p = it.group.localToWorld(new THREE.Vector3(s.x, s.y, s.z)), d = p.distanceTo(h.point);
-      if (!best || d < best.d) best = { d, p, face: s.face + it.obj.rot };
+      if (!best || d < best.d) best = { d, p, face: s.face + it.obj.rot, part: s.part };
     }
     if (!best || Math.hypot(best.p.x - this.feet.x, best.p.z - this.feet.z) > REACH) return null;
+    if (it.obj.type === 'trailer') return best.d < 0.75 ? { it, kind: 'seat', seat: best, shape: it.group.userData.parts[best.part] } : null; // only when looking right at a seat
     return { it, kind: 'seat', seat: best };
   }
   /** F: sit, stand back up, or run the pump. */
@@ -149,7 +156,7 @@ export class Walker {
     const outline = this.app.post.outline, at = { x: innerWidth / 2, y: innerHeight / 2 + 18 };
     if (this.sit) { outline.show(null); this.app.ui.tag(this.sit.k >= 1 ? '<kbd>F</kbd> to stand up' : null, { x: innerWidth / 2, y: innerHeight - 90 }); return; }
     const t = this.lookTarget();
-    outline.show(t ? t.it.group : null);
+    outline.show(t ? t.shape || t.it.group : null);
     if (!t) { this.app.ui.tag(null); return; }
     this.app.ui.tag(t.kind === 'pump' ? '<kbd>F</kbd> to pour water' : '<kbd>F</kbd> to sit', at);
   }
@@ -164,7 +171,7 @@ export class Walker {
         const p = ref.kind === 'panel' ? design.panels.get(ref.key) : null;
         if (!p || p.type !== 'open') this.fixed.push(m(box));
       }
-      this.stairs = [];
+      this.stairs = []; this.swinging = [];
       for (const it of decor.items.values()) {
         if (it.kind !== 'prop' || it.obj.type === 'rug' || it.obj.type === 'mat') continue;
         if (it.obj.type === 'stairs') { this.stairs.push(it.group); continue; }
@@ -173,12 +180,16 @@ export class Walker {
         it.group.scale.set(1, 1, 1); it.group.position.y = it.obj.y;
         it.group.updateWorldMatrix(true, true);
         // couches collide piece by piece, so you can walk into the middle of an L or a U
-        if (it.obj.type === 'couch') it.group.traverse((o) => { if (o.isMesh) this.fixed.push(new THREE.Box3().setFromObject(o)); });
+        const own = it.group.userData;
+        if (it.obj.type === 'trailer') {
+          for (const b of own.solids) this.fixed.push(b.clone().applyMatrix4(it.group.matrixWorld));
+          for (const door of own.doors) this.swinging.push({ door, box: door.box.clone().applyMatrix4(it.group.matrixWorld) });
+        } else if (it.obj.type === 'couch') it.group.traverse((o) => { if (o.isMesh) this.fixed.push(new THREE.Box3().setFromObject(o)); });
         else this.fixed.push(new THREE.Box3().setFromObject(it.group));
         it.group.scale.copy(s); it.group.position.y = y;
       }
     }
-    return [...this.fixed, ...builder.doors.map((d) => new THREE.Box3().setFromObject(d.pivot))];
+    return [...this.fixed, ...this.swinging.filter((s) => !s.door.open).map((s) => s.box), ...builder.doors.map((d) => new THREE.Box3().setFromObject(d.pivot))];
   }
   hits(boxes, x, y, z, r = RADIUS) {
     return boxes.filter((b) => b.max.x > x - r && b.min.x < x + r && b.max.z > z - r && b.min.z < z + r && b.max.y > y + STEP && b.min.y < y + TALL);

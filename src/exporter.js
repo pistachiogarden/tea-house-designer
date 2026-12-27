@@ -1,5 +1,6 @@
 import { POST, levelTop, ftIn, SHEET_L, SHEET_W, HOLE_PITCH } from './config.js';
 import { PROP_TYPES } from './furniture.js';
+import { listBuildings, boxOf } from './buildings.js';
 import { isTea, isRack, gapOf, frontZ, backZ, teaDeckSheets, teaJoists, clothSpot } from './layout.js';
 
 /** Bill of materials + dimensions computed straight from the design data. */
@@ -40,7 +41,7 @@ export function computeSpecs(d) {
     specs.joists = teaJoists(d).length;
     for (const c of d.cells.values()) for (const lv of c.levels) if (lv.deck && lv.front && lv.back) {
       const k = Math.round(levelTop(lv.hole));
-      specs.levels[k] = (specs.levels[k] || 0) + (d.span * (isRack(d, c.j) ? d.depth : gapOf(d))) / 144;
+      specs.levels[k] = (specs.levels[k] || 0) + (d.span * (isRack(d, c.j) ? d.depth : gapOf(d, c.j))) / 144;
     }
   }
   for (const h of frames.values()) { specs.frames[h] = (specs.frames[h] || 0) + 1; specs.posts += 2; }
@@ -79,6 +80,9 @@ export function computeSpecs(d) {
   return specs;
 }
 
+/** Outside size and rack spacing of every building that has more than one rack. */
+const buildingSizes = (d) => (isTea(d) ? listBuildings(d).filter((c) => c.some((q) => !isRack(d, q.j))).map((c) => { const b = boxOf(d, c); return { size: `${ftIn(b.x1 - b.x0)} × ${ftIn(b.z1 - b.z0)}`, gap: gapOf(d, c[0].j) }; }) : []);
+
 export function specsMarkdown(d, extra = {}) {
   const s = computeSpecs(d);
   const L = [];
@@ -94,7 +98,7 @@ export function specsMarkdown(d, extra = {}) {
     L.push(`- Tallest upright: **${ftIn(s.footprint.h)}**`);
   }
   L.push(`- Bays: ${s.bays} (beam clear span ${d.span}" × frame depth ${d.depth}"); hole pitch ${HOLE_PITCH}"`);
-  if (isTea(d)) L.push(`- Rack spacing: **${gapOf(d)}" clear gap** between ${d.depth}" deep racks, so three racks measure 288" (24'-0") outside to outside`);
+  for (const b of buildingSizes(d)) L.push(`- Building ${b.size}: racks ${d.depth}" deep with **${b.gap}" clear gaps** between them`);
   const lv = Object.entries(s.levels).sort((a, b) => a[0] - b[0]);
   if (lv.length) {
     L.push('- Deck area by level:');
@@ -137,7 +141,7 @@ export function specsCSV(d) {
   for (const [h, n] of Object.entries(s.frames)) rows.push([`Upright frame ${h}in x ${d.depth}in`, n, 'ea', '2 uprights + bracing']);
   rows.push([`Step beam ${d.span}in`, s.beams, 'ea', '']);
   if (s.joists) rows.push(['2x4 joists', s.joists, 'ea', 'placeholder size - have spans checked']);
-  if (isTea(d)) rows.push(['Gap between racks', gapOf(d), 'in', '3 racks + 2 gaps = 288 in outside to outside']);
+  for (const b of buildingSizes(d)) rows.push(['Gap between racks', b.gap, 'in', `building ${b.size}`]);
   rows.push(['Beam safety pins', s.pins, 'ea', '']);
   rows.push(['Anchor bolts', s.anchors, 'ea', '']);
   rows.push(['Plywood 4x8 3/4in', s.plywood, 'sheet', `${s.decks} decks / ${s.wallSheets} walls / ${s.doors} doors${s.halves ? ` / ${Math.ceil(s.halves / 2)} to cut in half` : ''}`]);

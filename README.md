@@ -6,7 +6,10 @@ A cozy 3D designer for buildings made from teardrop pallet racks and uncut 4×8 
 
 - Land on Mars, click the ground and put up a whole building, or start from a single rack bay.
 - Click a floor, wall, rack or ceiling to add what fits there: furniture, fabric, lights, paint.
-- Redesign a building, or just one of its rooms, without changing its size.
+- Size a structure in 12′ steps one way and 8′ steps the other, from 12′ × 16′ to 48′ × 40′. Resizing keeps what is inside.
+- Move a whole structure anywhere on the map, with everything in it.
+- Redesign a building, or just one of its rooms.
+- Park the Mesa, a 33′ 6″ travel trailer built from its real floorplan, beside your buildings: take its roof off, walk in, sit down.
 - Walk around inside in first person, sit on the couches and open the doors.
 - Export a spec sheet and a materials list, or share your exact design as a code or a file.
 

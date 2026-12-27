@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { CameraRig } from './camera.js';
-import { buildTeaHouse, gapOf, isTea, pitchOf } from './layout.js';
+import { buildTeaHouse, gapOf, isTea, pitchOf, bayAt, bandOf, plotAt } from './layout.js';
 import { Walker } from './walk.js';
 import { IN, POST } from './config.js';
 import { Design, encodeDesign, decodeDesign } from './design.js';
@@ -19,14 +19,15 @@ import { UI } from './ui.js';
 import { Wheel } from './wheel.js';
 import { Creator } from './creator.js';
 import { catalogWheel, cellOf } from './actions.js';
-import { addBuilding, removeBuilding, canAdd, boxOf, cellsOf } from './buildings.js';
+import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName } from './buildings.js';
 import { MenuScene } from './menu.js';
 import { audio } from './audio.js';
 import { warmUp } from './warmup.js';
 import { generate, GENERATOR_VERSION, ROOMS } from './generator.js';
 import { specsMarkdown, specsCSV, download } from './exporter.js';
 import { randomSeedString } from './rng.js';
-import { redesignRoom } from './teaGenerator.js';
+import { redesignRoom, sizeTag } from './teaGenerator.js';
+import { resizeBuilding } from './resize.js';
 
 const $ = (s) => document.querySelector(s);
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -168,7 +169,15 @@ class App {
       if (!a) return;
       audio.play('confirm', { volume: 0.6 });
       const { json, modified } = JSON.parse(a);
-      this.startDive(() => { this.loadJSON(json, modified); });
+      this.startDive(() => {
+        this.loadJSON(json, modified);
+        // the Mesa is new: park it once in a design from before it existed. Taken away, it stays away.
+        if (!localStorage.getItem('mrd.mesa') && parkTrailer(this.design)) this.afterLoad();
+        // the same for the 12 × 24 structure, beside a lone 24 × 24
+        const all = listBuildings(this.design), s = all.length === 1 && shapeOf(this.design, all[0]);
+        if (!localStorage.getItem('mrd.annex') && s && s.w === 2 && s.len === 24 && addAnnex(this.design)) this.afterLoad();
+        try { localStorage.setItem('mrd.mesa', '1'); localStorage.setItem('mrd.annex', '1'); } catch (e) { /* private mode */ }
+      });
     };
   }
 
@@ -263,21 +272,23 @@ class App {
 
   // ------------------------------------------------------------------ design lifecycle
   focusPoint() {
-    const e = this.design.extents();
+    const e = siteExtents(this.design);
     if (!e) return new THREE.Vector3(0, 1.2, 0);
     return new THREE.Vector3((e.x0 + e.x1) / 2 * IN, Math.min(e.h * 0.35, 60) * IN, (e.z0 + e.z1) / 2 * IN);
   }
   viewOffset() {
-    const e = this.design.extents();
+    const e = siteExtents(this.design);
     let r = 8;
     if (e) r = Math.max(8, (e.x1 - e.x0 + e.z1 - e.z0) * IN * 0.9);
     return new THREE.Vector3(r * 0.75, r * 0.6, r * 1.05);
   }
   randomSeed() { return randomSeedString(); }
 
-  /** New projects start as the 24 ft tea house frame. */
+  /** New projects start as two frames, 24 × 24 and 12 × 24, with the Mesa beside them. */
   createTeaHouse(seed) {
     buildTeaHouse(this.design);
+    parkTrailer(this.design);
+    addAnnex(this.design);
     this.pendingReveal = true;
     this.design.seed = seed; this.design.plan = 'frame'; this.design.name = '';
     this.design.undoStack.length = 0;
@@ -296,8 +307,9 @@ class App {
   /** Keep the building, take out everything in it. */
   emptyRooms() {
     const d = this.design;
-    if (!d.props.length && !d.strings.length && !d.cloths.size) return;
-    d.checkpoint(); d.props = []; d.strings = []; d.cloths.clear(); this.tools.selected = null; this.edited('clear');
+    const stay = d.props.filter((p) => p.type === 'trailer');
+    if (d.props.length === stay.length && !d.strings.length && !d.cloths.size) return;
+    d.checkpoint(); d.props = stay; d.strings = []; d.cloths.clear(); this.tools.selected = null; this.edited('clear');
     this.toast('Emptied the rooms. Ctrl+Z brings it back'); audio.play('remove', { volume: 0.5 });
   }
   /** Build a seed. `plan` is what to make: a tea house layout or a random building (see PLANS in generator.js). */
@@ -305,6 +317,7 @@ class App {
     if (this.state === 'build' && this.design.cells.size) this.design.checkpoint();
     this.design.name = '';
     const arch = generate(this.design, seed, plan); // emits 'load'
+    if (parkTrailer(this.design)) this.afterLoad();
     this.world.setSiteSeed(seed);
     this.modified = false;
     this.pendingReveal = deferReveal;
@@ -404,14 +417,14 @@ class App {
     audio.play('toggle', { volume: 0.4 });
   }
   fitShadows() {
-    const e = this.design.extents();
+    const e = siteExtents(this.design);
     if (!e) { this.world.fitShadow(new THREE.Vector3(), 14); return; }
     const c = new THREE.Vector3((e.x0 + e.x1) / 2 * IN, 0, (e.z0 + e.z1) / 2 * IN);
     const r = Math.hypot(e.x1 - e.x0, e.z1 - e.z0) * IN * 0.5 + e.h * IN + 8;
     this.world.fitShadow(c, r);
   }
-  undo() { if (this.design.undo()) { this.toast('Undone'); audio.play('close', { volume: 0.4 }); } }
-  redo() { if (this.design.redo()) { this.toast('Redone'); audio.play('open', { volume: 0.4 }); } }
+  undo() { if (this.tools.moving) { this.selectTool('look'); return; } if (this.design.undo()) { this.toast('Undone'); audio.play('close', { volume: 0.4 }); } }
+  redo() { if (this.tools.moving) { this.selectTool('look'); return; } if (this.design.redo()) { this.toast('Redone'); audio.play('open', { volume: 0.4 }); } }
 
   // ------------------------------------------------------------------ saves
   loadSaves() { try { return JSON.parse(localStorage.getItem('mrd.saves') || '[]'); } catch (e) { return []; } }
@@ -476,7 +489,7 @@ class App {
   }
   /** Glide to frame the whole build. */
   frameBuild() {
-    const e = this.design.extents();
+    const e = siteExtents(this.design);
     if (!e) { this.controls.frame(new THREE.Vector3(0, 1, 0), 6); return; }
     const sx = (e.x1 - e.x0) * IN, sz = (e.z1 - e.z0) * IN, sy = e.h * IN;
     const c = new THREE.Vector3((e.x0 + e.x1) / 2 * IN, sy * 0.4, (e.z0 + e.z1) / 2 * IN);
@@ -531,15 +544,15 @@ class App {
   saveRooms() { try { localStorage.setItem('mrd.rooms', [...this.settings.rooms].join(',')); } catch (e) { /* private mode */ } }
   cellOf(t) { return cellOf(this, t); }
   /** A generated building at a spot, next to whatever stands there already (or instead of one building). */
-  createBuilding({ w, layout, seed, spot, replace, still = false }) {
-    const d = this.design, plan = `tea:${layout}${w === 2 ? '' : '*' + w}+${ROOMS.map((r) => r[0]).filter((r) => this.settings.rooms.has(r)).join(',')}`;
+  createBuilding({ w, len, layout, seed, spot, replace, still = false }) {
+    const d = this.design, plan = `tea:${layout}${sizeTag(w, len)}+${ROOMS.map((r) => r[0]).filter((r) => this.settings.rooms.has(r)).join(',')}`;
     if (d.cells.size || d.props.length) d.checkpoint();
     this.tools.selected = null;
     if (!canAdd(d)) d.clear();
     if (replace) removeBuilding(d, replace);
-    const first = !d.cells.size, name = addBuilding(d, seed, plan, spot);
+    const first = !d.cells.size, { name, cells } = addBuilding(d, seed, plan, spot);
     if (first) { d.seed = seed; d.plan = plan; }
-    const b = boxOf(d, cellsOf(spot.i, spot.j, w).filter((c) => d.getCell(c.i, c.j))), cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+    const b = boxOf(d, cells), cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
     this.version++;
     this.reveal({ x: cx, z: cz });
     this.mural.rebuild();
@@ -551,6 +564,22 @@ class App {
     this.decor.puff(new THREE.Vector3(cx * IN, 0.1, cz * IN), 14, '#c98a62', 2.6);
     this.toast(name[0].toUpperCase() + name.slice(1));
     audio.play('confirm', { volume: 0.5 });
+    return cells;
+  }
+  /** Another size for a building that stands; what is in it stays. Returns its bays, or null when there is no room. */
+  resizeBuilding(cells, w, len) {
+    const d = this.design;
+    d.checkpoint();
+    const done = resizeBuilding(d, cells, w, len);
+    if (!done) { d.undoStack.pop(); this.toast(`No room for ${sizeName(w, len)} here. Move the building first.`); audio.play('error', { volume: 0.4 }); return null; }
+    this.tools.selected = null;
+    this.version++;
+    const b = boxOf(d, done.cells), at = { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 };
+    this.edited('bays', { noCheckpoint: true });
+    this.decor.puff(new THREE.Vector3(at.x * IN, 0.1, at.z * IN), 14, '#c98a62', 2.6);
+    this.toast(`Now ${sizeName(w, len)}${done.lost ? `. ${done.lost} thing${done.lost > 1 ? 's' : ''} had no room; Ctrl+Z brings ${done.lost > 1 ? 'them' : 'it'} back` : ''}`);
+    audio.play('confirm', { volume: 0.5 });
+    return done.cells;
   }
   /** New furniture in one room; the building around it stays. */
   redesignRoom(cells, seed, rooms) {
@@ -590,13 +619,14 @@ class App {
 
   makeGrid() {
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uPX: { value: 99 * IN }, uPZ: { value: 48 * IN }, uRack: { value: 0 }, uCursor: { value: new THREE.Vector3() }, uAlpha: { value: 0 } },
+      uniforms: { uPX: { value: 99 * IN }, uPZ: { value: 48 * IN }, uRack: { value: 0 }, uAt: { value: new THREE.Vector2() }, uCursor: { value: new THREE.Vector3() }, uAlpha: { value: 0 } },
       vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-      fragmentShader: `uniform float uPX; uniform float uPZ; uniform float uRack; uniform vec3 uCursor; uniform float uAlpha; varying vec3 vW;
+      fragmentShader: `uniform float uPX; uniform float uPZ; uniform float uRack; uniform vec2 uAt; uniform vec3 uCursor; uniform float uAlpha; varying vec3 vW;
         void main(){
-          vec2 g = vec2(vW.x / uPX, vW.z / uPZ);
+          vec2 p = vW.xz - uAt;
+          vec2 g = vec2(p.x / uPX, p.y / uPZ);
           vec2 f = abs(fract(g - 0.5) - 0.5) / fwidth(g);
-          if (uRack > 0.0) { float gz = (vW.z - uRack) / uPZ; f.y = min(f.y, abs(fract(gz - 0.5) - 0.5) / fwidth(gz)); }
+          if (uRack > 0.0) { float gz = (p.y - uRack) / uPZ; f.y = min(f.y, abs(fract(gz - 0.5) - 0.5) / fwidth(gz)); }
           float line = 1.0 - min(min(f.x, f.y), 1.0);
           float d = length(vW.xz - uCursor.xz);
           float fade = smoothstep(14.0, 2.0, d);
@@ -779,9 +809,11 @@ class App {
     const gt = this.settings.grid && this.state === 'build' ? 1 : 0;
     const gu = this.grid.material.uniforms;
     gu.uAlpha.value += (gt - gu.uAlpha.value) * Math.min(1, dt * 6);
-    gu.uPX.value = pitchOf(this.design) * IN; gu.uPZ.value = (this.design.depth + gapOf(this.design)) * IN;
-    gu.uRack.value = isTea(this.design) ? (this.design.depth - POST) * IN : 0;
     const gp = this.tools.ground && this.state === 'build' ? this.tools.ground() : null;
+    const row = gt && gp ? bayAt(this.design, gp.x, gp.z).j : this._gridRow || 0, own = plotAt(this.design, bandOf(row)); // the grid of the building it is near
+    this._gridRow = row;
+    gu.uPX.value = pitchOf(this.design) * IN; gu.uPZ.value = (this.design.depth + gapOf(this.design, row)) * IN; gu.uAt.value.set(own.x * IN, own.z * IN);
+    gu.uRack.value = isTea(this.design) ? (this.design.depth - POST) * IN : 0;
     if (gp) gu.uCursor.value.copy(gp).multiplyScalar(IN);
     this.grid.visible = gu.uAlpha.value > 0.01;
 

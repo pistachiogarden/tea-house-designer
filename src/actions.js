@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { PAINTS, FABRICS, CLOTHS, HEIGHTS, maxHole, levelTop, ftIn } from './config.js';
 import { PROP_TYPES, COUCH_SHAPES, RUG_STYLES } from './furniture.js';
 import { PATTERNS } from './cloth.js';
-import { rowAt, clothSpot } from './layout.js';
+import { cellAtPoint, clothSpot } from './layout.js';
 import { buildingAt, removeBuilding, fireOk } from './buildings.js';
 
 /** Everything that can be added: [id, name, tool, variant of the tool, options]. The pictures are /thumbs/<id>.webp. */
@@ -13,7 +13,7 @@ export const CATALOG = [
   { id: 'fabric', name: 'Fabric', icon: 'fabric', items: [['rug', 'Rug'], ['mat', 'Soft mat'], ['wrap', 'Rack wrap', 'fabric'], ['curtain', 'Curtain', 'fabric'], ['canopy', 'Ceiling cloth', 'fabric']] },
   { id: 'lights', name: 'Lights', icon: 'light', items: [['string', 'String lights', 'lights'], ['lamp', 'Floor lamp', 'lights'], ['lantern', 'Lantern', 'lights'], ['firepit', 'Fire pit', 'lights']] },
   { id: 'walls', name: 'Walls', icon: 'wall', items: [['wall', 'Plywood wall', 'walls'], ['window', 'Window', 'walls'], ['door', 'Door', 'walls'], ['open', 'Doorway', 'walls']] },
-  { id: 'structure', name: 'Structure', icon: 'rack', items: [['rack', 'Rack bay', 'bays', 'add'], ['shelf', 'Shelf', 'beams', 'shelf'], ['beams', 'Beams only', 'beams', 'add'], ['ply', 'Plywood on beams', 'decks', null]] },
+  { id: 'structure', name: 'Structure', icon: 'rack', items: [['rack', 'Rack bay', 'bays', 'add'], ['shelf', 'Shelf', 'beams', 'shelf'], ['beams', 'Beams only', 'beams', 'add'], ['ply', 'Plywood on beams', 'decks', null], ['trailer', 'The Mesa trailer']] },
 ];
 export function addItem(app, [id, , tool = 'furnish', sub = id]) {
   if (sub) app.tools.sub[tool] = sub;
@@ -51,11 +51,11 @@ export function surfaceWheel(app, spot) {
   const items = Array.isArray(fits)
     ? fits.map((id) => entry(CATALOG.flatMap((c) => c.items).find((it) => it[0] === id)))
     : CATALOG.filter((c) => fits[c.id]).map((c) => ({ id: c.id, label: c.id === 'fabric' ? 'Rugs and mats' : c.name, icon: c.id === 'fabric' ? 'rug' : c.icon, children: c.items.filter((it) => fits[c.id] === true || (fits[c.id].includes(it[0]) && (it[0] !== 'firepit' || fireOk(app.design, spot.x, spot.z)))).map(entry) }));
-  if (spot.kind === 'ground') items.unshift({ id: 'whole', label: 'Whole building', icon: 'building', run: () => app.creator.open({ at: spot }) }, { id: 'rack', label: 'Rack bay', icon: 'rack', run: () => addItem(app, ['rack', '', 'bays', 'add']) });
+  if (spot.kind === 'ground') items.unshift({ id: 'whole', label: 'Whole building', icon: 'building', run: () => app.creator.open({ at: spot }) }, { id: 'rack', label: 'Rack bay', icon: 'rack', run: () => addItem(app, ['rack', '', 'bays', 'add']) }, { id: 'trailer', label: 'The Mesa trailer', icon: 'trailer', run: () => app.tools.putDown('trailer', spot) });
   // walls, beams and shelves are placed by pointing at the rack, so these pick up the tool
   if (spot.kind === 'floor') for (const id of ['walls', 'structure']) {
     const c = CATALOG.find((q) => q.id === id);
-    items.push({ id, label: c.name, icon: c.icon, children: c.items.filter((it) => it[0] !== 'rack').map((it) => ({ id: it[0], label: it[1], thumb: it[0], run: () => addItem(app, it) })) });
+    items.push({ id, label: c.name, icon: c.icon, children: c.items.filter((it) => it[0] !== 'rack' && it[0] !== 'trailer').map((it) => ({ id: it[0], label: it[1], thumb: it[0], run: () => addItem(app, it) })) });
   }
   return { title: SURFACE[spot.kind], items };
 }
@@ -86,9 +86,9 @@ export function dropBuilding(app, cells) {
   app.toast('Building removed. Ctrl+Z brings it back');
 }
 
-export const COLORED = new Set(['couch', 'armchair', 'stool', 'rug', 'floorchair', 'zafu', 'mat']);
+export const COLORED = new Set(['couch', 'armchair', 'stool', 'rug', 'floorchair', 'zafu', 'mat', 'trailer']);
 const COLORS = [...FABRICS, ...CLOTHS];
-export const STYLES = { couch: COUCH_SHAPES.map((n, i) => [i, n]), rug: RUG_STYLES.map((n, i) => [i, n]), chair: [[0, 'Black slat'], [1, 'Natural wood']], jug: [[0, 'No pump'], [1, 'Electric pump']], stairs: [48, 72, 96, 120].map((r) => [r, `${ftIn(r)} rise`]) };
+export const STYLES = { couch: COUCH_SHAPES.map((n, i) => [i, n]), rug: RUG_STYLES.map((n, i) => [i, n]), trailer: [[0, 'Roof on'], [1, 'Roof off']], chair: [[0, 'Black slat'], [1, 'Natural wood']], jug: [[0, 'No pump'], [1, 'Electric pump']], stairs: [48, 72, 96, 120].map((r) => [r, `${ftIn(r)} rise`]) };
 
 export const swatches = (cur, list, set) => list.map((c) => ({ id: c, label: '', color: c, on: cur === c, run: () => set(c) }));
 export const paints = (cur, set) => PAINTS.map((p) => ({ id: p.id, label: p.name, color: p.color || 'wood', on: cur === p.id, run: () => set(p.id) }));
@@ -121,7 +121,7 @@ export function actionsFor(app, t) {
     if (!p) { remove(() => T.removeProp(t.id)); return out; }
     const set = (o, s = 'cloth') => { edit(() => Object.assign(p, o), 'prop'); snd(s, { volume: 0.6 }); };
     if (COLORED.has(p.type)) out.push({ id: 'color', label: 'Colour', icon: 'paint', children: swatches(p.color || FABRICS[0], COLORS, (color) => set({ color })), any: (color) => set({ color }), cur: p.color || FABRICS[0] });
-    if (STYLES[p.type]) out.push({ id: 'style', label: p.type === 'couch' ? 'Shape' : 'Style', icon: 'style', children: STYLES[p.type].map(([v, n]) => ({ id: v, label: n, on: (p.variant || (p.type === 'stairs' ? 96 : 0)) === v, run: () => (p.type === 'couch' && v === ((p.variant || 0) + 1) % 4 ? T.evolveCouch(p.id) : set({ variant: v }, 'pop')) })) });
+    if (STYLES[p.type]) out.push({ id: 'style', label: p.type === 'couch' ? 'Shape' : p.type === 'trailer' ? 'Roof' : 'Style', icon: 'style', children: STYLES[p.type].map(([v, n]) => ({ id: v, label: n, on: (p.variant || (p.type === 'stairs' ? 96 : 0)) === v, run: () => (p.type === 'couch' && v === ((p.variant || 0) + 1) % 4 ? T.evolveCouch(p.id) : set({ variant: v }, 'pop')) })) });
     out.push({ id: 'rotate', label: 'Rotate', icon: 'rotate', key: 'R', stay: true, run: () => T.turnProp(p.id, 1) });
     out.push({ id: 'copy', label: 'Place another', icon: 'copy', run: () => {
       const s = app.settings;
@@ -167,7 +167,7 @@ export function actionsFor(app, t) {
     if (c) {
       out.push({ id: 'uprights', label: 'Rack height', icon: 'height', children: HEIGHTS.map((h) => ({ id: h, label: ftIn(h), on: c.h === h, run: () => { edit(() => { d.setCellHeight(c, h); d.syncGaps(); }, 'bays'); snd('pop', { volume: 0.5 }); } })) });
       out.push({ id: 'shelf', label: 'Add shelf', icon: 'shelf', run: () => { T.sub.beams = 'shelf'; app.selectTool('beams'); } });
-      remove(() => { edit(() => { d.removeCell(c.i, c.j); d.syncGaps(); d.props = d.props.filter((p) => p.y < 1 || d.hasCell(Math.floor(p.x / T.PX), rowAt(d, p.z))); }, 'bays'); snd('remove', { volume: 0.6 }); });
+      remove(() => { edit(() => { d.removeCell(c.i, c.j); d.syncGaps(); d.props = d.props.filter((p) => p.y < 1 || cellAtPoint(d, p.x, p.z)); }, 'bays'); snd('remove', { volume: 0.6 }); });
       out[out.length - 1].label = 'Remove rack';
     }
   }

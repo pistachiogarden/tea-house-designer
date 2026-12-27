@@ -15,6 +15,8 @@ export const HEIGHTS = [96, 144, 192, 240];   // stock upright heights (in)
 export const SPANS = [96, 144];               // stock beam lengths (clear span, in)
 export const DEPTHS = [42, 48];               // stock frame depths (in)
 
+export const TRAILER_W = 166, TRAILER_D = 402; // the Mesa with its slides out: 13′ 9″ × 33′ 6″
+
 export const PAINTS = [
   { id: 'natural', name: 'Raw ply', color: null },
   { id: 'brick', name: 'Brick red', color: '#b8432f' },

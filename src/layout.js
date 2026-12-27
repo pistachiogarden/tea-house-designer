@@ -8,28 +8,43 @@ import { POST, SHEET_L, SHEET_W, PLY_T, BEAM_H, levelTop } from './config.js';
  *  classic : rows stand back to back (random buildings).
  *  tea     : the Mars College tea house. Separate racks with equal open gaps between them, so that three racks
  *            measure exactly 24'-0" outside corner to outside corner:  gap = (288 - 3 * frame depth) / 2.
+ *            Longer and shorter buildings spread more or fewer racks the same way, see plotAt.
  *            Rows alternate: even j = rack, odd j = open gap (bridged by lumber joists).
  *
  * Z lines are post *centres*. z = -POST/2 is the outside face of the first rack.
  */
-export const TEA_WALL = 288;
 const HP = POST / 2;
 const mod2 = (j) => ((j % 2) + 2) % 2;
 
+/**
+ * Every building can stand on a rack grid of its own, so it can be any size and be moved anywhere. Grid k owns the bays
+ * numbered around k * BAND in both directions (and the wall modules around k * BAND), so bays on two grids never count
+ * as neighbours. A plot says where its grid starts and how its racks are spread: `racks` racks over `len` feet.
+ * Without an entry a grid starts at 0 and has three racks over 24 ft, as every design did before there were plots.
+ */
+export const BAND = 400;
+export const bandOf = (n) => Math.round(n / BAND);
+const HOME = { x: 0, z: 0, len: 24, racks: 3 };
+export const plotAt = (d, k) => (d.plots && d.plots.get(k)) || HOME;
+
 export const isTea = (d) => d.layout === 'tea';
-export const gapOf = (d) => (isTea(d) ? (TEA_WALL - 3 * d.depth) / 2 : 0);
+const gapIn = (d, P) => (isTea(d) ? (P.len * 12 - P.racks * d.depth) / (P.racks - 1) : 0);
+export const gapOf = (d, j = 0) => gapIn(d, plotAt(d, bandOf(j)));
 export const isRack = (d, j) => !isTea(d) || mod2(j) === 0;
 
 /** Frame to frame along the beams, centre to centre. */
 export const pitchOf = (d) => d.span + POST;
+/** Post centre line of beam end i. */
+export const lineX = (d, i) => { const k = bandOf(i); return plotAt(d, k).x + (i - k * BAND) * pitchOf(d); };
 /** Post centre lines at the front and back of row j. */
-export const frontZ = (d, j) => (isTea(d) ? lineZ(d, j) : j * d.depth + HP);
-export const backZ = (d, j) => (isTea(d) ? lineZ(d, j + 1) : (j + 1) * d.depth - HP);
+export const frontZ = (d, j) => (isTea(d) ? lineZ(d, j) : lineZ(d, j) + HP);
+export const backZ = (d, j) => (isTea(d) ? lineZ(d, j + 1) : lineZ(d, j + 1) - HP);
 
 /** Tea: centre of post line j (the front line of row j). Classic: the plane where rows j - 1 and j touch. */
 export function lineZ(d, j) {
-  if (!isTea(d)) return j * d.depth;
-  return Math.floor(j / 2) * (d.depth + gapOf(d)) + (mod2(j) ? d.depth - POST : 0);
+  const k = bandOf(j), P = plotAt(d, k), q = j - k * BAND;
+  if (!isTea(d)) return P.z + q * d.depth;
+  return P.z + Math.floor(q / 2) * (d.depth + gapIn(d, P)) + (mod2(q) ? d.depth - POST : 0);
 }
 /** Floor area a row covers: racks run outside face to outside face, gaps fill what is left between them. */
 export function rowRange(d, j) {
@@ -37,26 +52,47 @@ export function rowRange(d, j) {
   return isRack(d, j) ? [lineZ(d, j) - HP, lineZ(d, j + 1) + HP] : [lineZ(d, j) + HP, lineZ(d, j + 1) - HP];
 }
 export const rowMid = (d, j) => (lineZ(d, j) + lineZ(d, j + 1)) / 2;
-export function rowAt(d, z) {
-  if (!isTea(d)) return Math.floor(z / d.depth);
-  const period = d.depth + gapOf(d), k = Math.floor((z + HP) / period);
-  return k * 2 + (z + HP - k * period < d.depth ? 0 : 1);
+/** Row on grid k for a distance from where that grid starts. */
+function rowIn(d, k, z) {
+  if (!isTea(d)) return k * BAND + Math.floor(z / d.depth);
+  const period = d.depth + gapIn(d, plotAt(d, k)), n = Math.floor((z + HP) / period);
+  return k * BAND + n * 2 + (z + HP - n * period < d.depth ? 0 : 1);
 }
-export const colAt = (d, x) => Math.floor(x / pitchOf(d));
+const bayIn = (d, k, x, z) => { const P = plotAt(d, k); return { i: k * BAND + Math.floor((x - P.x) / pitchOf(d)), j: rowIn(d, k, z - P.z) }; };
+const grids = (d) => new Set([0, ...(d.plots ? d.plots.keys() : [])]);
+/** The bay that stands at a point, or undefined. */
+export function cellAtPoint(d, x, z) {
+  for (const k of grids(d)) { const b = bayIn(d, k, x, z), c = d.getCell(b.i, b.j); if (c) return c; }
+  return undefined;
+}
+/** The bay a point falls in, standing or not: on the grid of the building there or close by, else on the first grid. */
+export function bayAt(d, x, z, grid = null) {
+  if (grid !== null) return bayIn(d, grid, x, z);
+  const c = cellAtPoint(d, x, z);
+  if (c) return { i: c.i, j: c.j };
+  let best = 170, at = 0;
+  for (const c of d.cells.values()) {
+    const [z0, z1] = rowRange(d, c.j), x0 = lineX(d, c.i), far = Math.hypot(Math.max(x0 - x, 0, x - x0 - pitchOf(d)), Math.max(z0 - z, 0, z - z1));
+    if (far < best) { best = far; at = bandOf(c.i); }
+  }
+  return bayIn(d, at, x, z);
+}
 
 /**
  * World position of u = 0 on a face. Between two back-to-back racks a sheet screws to the posts of the rack on its own side,
  * so the plane depends on which side it hangs; without a side you get the middle (used for picking).
  */
 export function faceOrigin(d, axis, a, b, side = 0) {
-  const PX = pitchOf(d), [n, p] = d.faceCells(axis, a, b);
+  const [n, p] = d.faceCells(axis, a, b);
   const s = n && !p ? -1 : p && !n ? 1 : side;
-  if (axis === 'z') return { x: a * PX + HP, z: lineZ(d, b) + (isTea(d) ? 0 : s * HP) };
+  if (axis === 'z') return { x: lineX(d, a) + HP, z: lineZ(d, b) + (isTea(d) ? 0 : s * HP) };
   // tea: x-faces are 4 ft wall modules counted from the outside corner, independent of the rack rows
-  return { x: a * PX, z: isTea(d) ? b * SHEET_W - HP : b * d.depth };
+  return { x: lineX(d, a), z: isTea(d) ? moduleZ(d, b) : lineZ(d, b) };
 }
 /** The rack/gap row behind a tea-house wall module. */
-export const moduleRow = (d, b) => rowAt(d, b * SHEET_W - HP + SHEET_W / 2);
+export const moduleRow = (d, b) => { const k = bandOf(b); return rowIn(d, k, (b - k * BAND) * SHEET_W - HP + SHEET_W / 2); };
+/** Where wall module b starts. */
+export const moduleZ = (d, b) => { const k = bandOf(b); return plotAt(d, k).z + (b - k * BAND) * SHEET_W - HP; };
 
 /** Every face a sheet can hang on. */
 export function allFaces(d) {
@@ -66,7 +102,8 @@ export function allFaces(d) {
     put('z', c.i, c.j); put('z', c.i, c.j + 1);
     if (!isTea(d)) { put('x', c.i, c.j); put('x', c.i + 1, c.j); continue; }
     const [z0, z1] = rowRange(d, c.j);
-    for (let b = Math.floor((z0 + HP) / SHEET_W); b * SHEET_W - HP < z1; b++) {
+    const k = bandOf(c.j);
+    for (let b = k * BAND + Math.floor((z0 - plotAt(d, k).z + HP) / SHEET_W); moduleZ(d, b) < z1; b++) {
       if (moduleRow(d, b) === c.j) { put('x', c.i, b); put('x', c.i + 1, b); }
     }
   }
@@ -139,7 +176,7 @@ export function teaSlots(d, axis, a, b, H) {
  * one 4x8 plus one 4x4 half sheet, exactly 12 ft x 4 ft. Two of those tops share one sheet cut in half.
  */
 export function teaDeckSheets(d) {
-  const runs = [], PX = pitchOf(d);
+  const runs = [];
   const seen = new Set();
   const decked = (i, j, hole) => {
     const c = d.getCell(i, j);
@@ -155,7 +192,7 @@ export function teaDeckSheets(d) {
   const out = [];
   for (const r of runs) {
     const z0 = rowRange(d, r.rows[0].j)[0], z1 = rowRange(d, r.rows[r.rows.length - 1].j)[1];
-    const L = z1 - z0, W = d.span, x0 = r.i * PX + HP;
+    const L = z1 - z0, W = d.span, x0 = lineX(d, r.i) + HP;
     if (r.rows.length === 1 && isRack(d, r.rows[0].j) && Math.abs(W - 144) < 0.01) {
       const { j, li } = r.rows[0], z = (z0 + z1) / 2;
       for (const [p, x, w] of [[0, x0 + 48, SHEET_L], [1, x0 + 120, SHEET_W]]) {
@@ -180,10 +217,10 @@ export const deckLift = (s) => PLY_T / 2 + s.layer * PLY_T;
 
 /** 2x4 joists at 24" centres under each decked row, spanning post line to post line, flush with the beam tops. */
 export function teaJoists(d) {
-  const out = [], PX = pitchOf(d);
+  const out = [];
   for (const c of d.cells.values()) c.levels.forEach((lv, li) => {
     if (!lv.deck || !lv.front || !lv.back) return;
-    const x0 = c.i * PX + HP, n = Math.round(d.span / 24);
+    const x0 = lineX(d, c.i) + HP, n = Math.round(d.span / 24);
     for (let k = 0; k <= n; k++) {
       const x = Math.min(x0 + d.span - 1.25, Math.max(x0 + 1.25, x0 + k * 24));
       out.push({ i: c.i, j: c.j, li, x, z0: lineZ(d, c.j) + 0.9, z1: lineZ(d, c.j + 1) - 0.9, top: levelTop(lv.hole) });
@@ -192,18 +229,19 @@ export function teaJoists(d) {
   return out;
 }
 
-/** The starting tea house: two 12 ft beam bays, three racks, floor + roof, both 24 ft walls, back wall, front corners. */
-export function buildTeaHouse(d) {
+/** The starting tea house, 24 ft deep: two 12 ft beam bays (or `w`), three racks, floor + roof, both 24 ft walls, back wall, front corners. */
+export function buildTeaHouse(d, w = 2) {
   d.clear();
   d.layout = 'tea'; d.span = 144; d.depth = 48;
-  for (const j of [0, 2, 4, 1, 3]) for (const i of [-1, 0]) d.addCell(i, j, 144);
+  const first = -Math.floor(w / 2), last = first + w - 1;
+  for (const j of [0, 2, 4, 1, 3]) for (let i = first; i <= last; i++) d.addCell(i, j, 144);
   const hang = (axis, a, b, keep = () => true) => {
     for (const s of d.faceSlots(axis, a, b)) if (keep(s)) d.setPanel(axis, a, b, s.col, s.tier, { type: 'wall', side: d.defaultSide(axis, a, b) });
   };
-  for (let b = 0; b < 6; b++) { hang('x', -1, b); hang('x', 1, b); }   // the two seamless 24'-0" walls
-  hang('z', -1, 0); hang('z', 0, 0);                                    // back wall, flush to both corners
-  hang('z', -1, 5, (s) => s.col === 0 && !s.cover);                     // front stays open between its corner sheets
-  hang('z', 0, 5, (s) => (s.tier === 0 ? s.col === 2 : s.col === 1) && !s.cover);
+  for (let b = 0; b < 6; b++) { hang('x', first, b); hang('x', last + 1, b); }   // the two seamless 24'-0" walls
+  for (let i = first; i <= last; i++) hang('z', i, 0);                          // back wall, flush to both corners
+  hang('z', first, 5, (s) => s.col === 0 && !s.cover);                          // front stays open between its corner sheets
+  hang('z', last, 5, (s) => (w === 1 ? !!s.cover || (s.tier === 1 && s.col === 1) : (s.tier === 0 ? s.col === 2 : s.col === 1) && !s.cover)); // a lone bay: the sheet that is flush with its right corner
 }
 
 // ---------------------------------------------------------------- fabric
@@ -221,12 +259,12 @@ function roomHeight(d, c) {
  *   n|i|j    cloth hung under the ceiling of bay i, row j
  */
 export function clothSpot(d, key) {
-  const [kind, A, B, T] = key.split('|'), a = +A, j = +B, PX = pitchOf(d);
+  const [kind, A, B, T] = key.split('|'), a = +A, j = +B;
   const near = (...cs) => cs.filter(Boolean);
   if (kind === 'w' || kind === 'g') {
     const cells = near(d.getCell(a - 1, j), d.getCell(a, j));
     if (!cells.length || isRack(d, j) !== (kind === 'w')) return null;
-    const hs = cells.map((c) => roomHeight(d, c)), y0 = Math.max(...hs.map((h) => h[0])) + 0.3, y1 = Math.max(...hs.map((h) => h[1])), x = a * PX;
+    const hs = cells.map((c) => roomHeight(d, c)), y0 = Math.max(...hs.map((h) => h[0])) + 0.3, y1 = Math.max(...hs.map((h) => h[1])), x = lineX(d, a);
     const z0 = frontZ(d, j), z1 = backZ(d, j), z = (z0 + z1) / 2;
     if (kind === 'g') return { key, kind: 'curtain', axis: 'x', x, z, len: z1 - z0 - POST - 0.4, y0, y1: Math.min(...hs.map((h) => h[1])) };
     const flat = [false, false]; // sides where plywood is screwed to this frame
@@ -240,8 +278,8 @@ export function clothSpot(d, key) {
   }
   const c = d.getCell(a, j);
   if (!c) return null;
-  const [f, top] = roomHeight(d, c), x = a * PX + PX / 2;
-  if (kind === 'n') return { key, kind: 'canopy', x, z: rowMid(d, j), x0: a * PX + HP, x1: (a + 1) * PX - HP, z0: frontZ(d, j), z1: backZ(d, j), y1: top + 0.4 };
+  const [f, top] = roomHeight(d, c), x = (lineX(d, a) + lineX(d, a + 1)) / 2;
+  if (kind === 'n') return { key, kind: 'canopy', x, z: rowMid(d, j), x0: lineX(d, a) + HP, x1: lineX(d, a + 1) - HP, z0: frontZ(d, j), z1: backZ(d, j), y1: top + 0.4 };
   if (kind !== 'c' || !isRack(d, j)) return null;
   const t = +T, face = t ? 'back' : 'front', out = t ? 1 : -1;
   // hang it straight under the ceiling beam, or just clear of any desk or shelf beams lower down

@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { FABRICS } from './config.js';
 import { mulberry32 } from './rng.js';
+import { buildTrailer, TRAILER_SEATS } from './trailer.js';
+import { TRAILER_W, TRAILER_D } from './config.js';
 
 // All furniture is authored in inches, origin at floor center, facing +Z.
 export const PROP_TYPES = {
@@ -24,6 +26,7 @@ export const PROP_TYPES = {
   lantern: { name: 'Lantern', icon: '🏮', w: 8, d: 8 },
   firepit: { name: 'Fire pit', icon: '🔥', w: 40, d: 40 },
   stairs: { name: 'Rack stairs', icon: '🪜', w: 36, d: 128 },
+  trailer: { name: 'The Mesa trailer', icon: '🚐', w: TRAILER_W, d: TRAILER_D },
 };
 PROP_TYPES.lamp.icon = '💡';
 
@@ -78,6 +81,7 @@ function jugMats() {
  * Where a person can sit on an item, in the item's own space (inches): seat top and the way the sitter faces.
  */
 export function seatsOf(p) {
+  if (p.type === 'trailer') return TRAILER_SEATS;
   if (p.type === 'couch') {
     const shape = p.variant || 0, wings = [1, -1].filter((s) => shape & (s > 0 ? 1 : 2)), n = 3 + wings.length, hw = (84 + 25.6 * wings.length) / 2;
     const out = Array.from({ length: n }, (_, i) => ({ x: (i - (n - 1) / 2) * 25.6, y: 19.2, z: 3, face: 0 }));
@@ -192,6 +196,7 @@ function lampParts() {
 
 /** Build a prop. Returns { group, lights:[{pos:Vector3(local in), color, intensity, distance, flicker, shadow}], bulbs:[Vector3] } */
 export function buildProp(M, p) {
+  if (p.type === 'trailer') return buildTrailer(p, fabric(M, p.color || FABRICS[0]));
   const g = new THREE.Group();
   const lights = [];
   const bulbs = [];

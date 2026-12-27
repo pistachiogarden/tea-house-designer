@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POST, POST_GAUGE, HOLE_START, BEAM_H, BEAM_W, PLY_T, SHEET_L, SHEET_W, PAINTS, levelTop, IN } from './config.js';
 import { slotKey } from './design.js';
-import { isTea, isRack, frontZ, backZ, pitchOf, faceOrigin, teaDeckSheets, teaJoists, deckLift } from './layout.js';
+import { isTea, isRack, frontZ, backZ, lineX, faceOrigin, teaDeckSheets, teaJoists, deckLift } from './layout.js';
 import { hashString } from './rng.js';
 import { popUniforms } from './materials.js';
 import { markOut, outOf } from './seethrough.js';
@@ -147,12 +147,12 @@ export class StructureBuilder {
 
   rebuild({ cascade = false } = {}) {
     const d = this.design, M = this.M;
-    const PX = pitchOf(d);
+    this.settle();
     if (cascade && cascade !== true) this.cascade = { ...cascade, t0: this.now() + 0.15 }; // a new building next to finished ones
     else if (cascade) {
       this.births.clear();
-      const b = d.bounds();
-      this.cascade = b ? { x: ((b.minI + b.maxI + 1) / 2) * PX, z: (frontZ(d, b.minJ) + backZ(d, b.maxJ)) / 2, t0: this.now() + 0.15 } : null;
+      const b = d.extents();
+      this.cascade = b ? { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2, t0: this.now() + 0.15 } : null;
     }
     this.firstBuild = this.firstBuild === undefined;
     this._seen = new Set();
@@ -179,7 +179,7 @@ export class StructureBuilder {
     const hp = POST / 2, g = POST_GAUGE;
     for (const { ci, j, h, t } of posts) {
       const k = `${ci},${j}:${t}`;
-      const x = ci * PX, z = t ? backZ(d, j) : frontZ(d, j);
+      const x = lineX(d, ci), z = t ? backZ(d, j) : frontZ(d, j);
       const ref = { kind: 'post', ci, j };
       const pop = this.birth('post:' + k + ':' + h, [x, 0, z], 2);
       const vY = (p) => (p.y - HOLE_START) / 2 + 0.5;
@@ -202,7 +202,7 @@ export class StructureBuilder {
     // ---------------- frames (bracing) ----------------
     for (const [k, h] of frames) {
       const [ci, j] = k.split(',').map(Number);
-      const x = ci * PX, z0 = frontZ(d, j) + hp, z1 = backZ(d, j) - hp;
+      const x = lineX(d, ci), z0 = frontZ(d, j) + hp, z1 = backZ(d, j) - hp;
       const ref = { kind: 'frame', ci, j };
       const pop = this.birth('frame:' + k + ':' + h, [x, 0, (z0 + z1) / 2], 2);
       const fc = { acc: A.navy, uv: uvWorld((p) => p.z / 6, (p) => p.y / 6) };
@@ -231,12 +231,12 @@ export class StructureBuilder {
     // ---------------- beams + decks ----------------
     const beamSeen = new Set();
     for (const c of d.cells.values()) {
-      const x0 = c.i * PX + hp, x1 = (c.i + 1) * PX - hp;
+      const x0 = lineX(d, c.i) + hp, x1 = lineX(d, c.i + 1) - hp;
       c.levels.forEach((lv, li) => {
         const top = levelTop(lv.hole);
         for (const [faceName, zc] of [['front', frontZ(d, c.j)], ['back', backZ(d, c.j)]]) {
           if (!lv[faceName]) continue;
-          const bk = `${c.i}:${zc}:${lv.hole}`;
+          const bk = `${c.i}:${isTea(d) ? (faceName === 'front' ? c.j : c.j + 1) : c.j + faceName}:${lv.hole}`;
           if (beamSeen.has(bk)) continue;
           beamSeen.add(bk);
           const ref = { kind: 'beam', i: c.i, j: c.j, li, face: faceName };
@@ -249,7 +249,7 @@ export class StructureBuilder {
           aabb(x0, top - 0.6, zc - BEAM_W / 2 + (ledgeZ > 0 ? 0 : 0.7), x1, top, zc + BEAM_W / 2 - (ledgeZ > 0 ? 0.7 : 0), all6(fc), WHITE, pop);
           // connector plates on both posts (front/back faces of uprights)
           for (const sgn of [1, -1]) {
-            const px = (sgn > 0 ? c.i : c.i + 1) * PX;
+            const px = lineX(d, sgn > 0 ? c.i : c.i + 1);
             for (const zs of [-1, 1]) {
               const zz = zc + zs * (hp + 0.08);
               aabb(px - 1.5 * (sgn > 0 ? 0 : 1) + (sgn > 0 ? 0 : 0), top - BEAM_H - 0.8, zz - 0.08, px + (sgn > 0 ? 1.5 : 0), top + 0.4, zz + 0.08, all6(fc), WHITE, pop);
@@ -515,6 +515,36 @@ export class StructureBuilder {
       const t = Math.min(1, Math.max(0, (this.now() - dr.born) / 0.5));
       dr.pivot.scale.set(1, t < 1 ? 1 - Math.pow(1 - t, 3) : 1, 1);
     }
+  }
+
+  /**
+   * Take some parts out of the merged meshes into a group that can slide over the ground. Any rebuild puts everything back
+   * where the design says it is, so always finish with one.
+   */
+  lift(has) {
+    const part = new THREE.Group();
+    for (const m of this.meshes) {
+      const idx = m.geometry.index, stay = [], go = [];
+      for (const [s, e, ref] of m.userData.ranges) { const to = has(ref) ? go : stay; for (let i = s * 3; i < e * 3; i++) to.push(idx.getX(i)); }
+      if (!go.length) continue;
+      const g = new THREE.BufferGeometry();
+      for (const [n, a] of Object.entries(m.geometry.attributes)) g.setAttribute(n, a);
+      g.setIndex(go); g.computeBoundingSphere();
+      m.geometry.setIndex(stay);
+      const q = new THREE.Mesh(g, m.material);
+      q.castShadow = m.castShadow; q.receiveShadow = true; q.renderOrder = m.renderOrder; q.customDepthMaterial = m.customDepthMaterial;
+      part.add(q);
+    }
+    for (const dr of this.doors) if (has({ kind: 'panel', key: dr.key })) part.add(dr.pivot);
+    this.group.add(part);
+    this.lifted = part;
+    return part;
+  }
+  settle() {
+    if (!this.lifted) return;
+    for (const dr of this.doors) if (dr.pivot.parent === this.lifted) this.group.add(dr.pivot);
+    this.group.remove(this.lifted);
+    this.lifted = null; // the geometry shares its data with meshes that the rebuild throws away
   }
 
   /** Bounding box (inches) of every placed element, by element key. */

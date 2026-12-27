@@ -243,14 +243,10 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
 #creator h2 { margin: 0; font-size: 19px; font-weight: 650; }
 #creator p { margin: 3px 0 0; font-size: 13px; color: var(--ink-soft); }
 #creator .seg.wide { margin-bottom: 12px; }
-.shapes { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.shapes button { display: flex; flex-direction: column; align-items: center; padding: 10px 6px 11px; border-radius: 14px; background: var(--fill); border: 1.5px solid transparent; transition: all 0.18s; }
-.shapes button:hover { background: var(--fill-2); }
-.shapes button.on { border-color: var(--accent); background: rgba(240, 144, 90, 0.13); }
-.shapes svg { fill: rgba(255, 240, 224, 0.1); stroke: var(--ink-soft); stroke-width: 1.2; }
-.shapes .on svg { fill: rgba(240, 144, 90, 0.3); stroke: var(--accent); }
-.shapes b { font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.shapes span { font-size: 12px; color: var(--ink-soft); }
+.size { display: grid; gap: 10px; margin-bottom: 14px; }
+.size .lbl { display: block; margin: 0 0 6px; }
+#creator .size .seg.wide { margin: 0; }
+.size .seg button { font-variant-numeric: tabular-nums; }
 .cr-more { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 0.4s var(--spring), opacity 0.3s; }
 .cr-more.open { grid-template-rows: 1fr; opacity: 1; }
 .cr-more > div { overflow: hidden; min-height: 0; margin: 0 -4px; padding: 0 4px; }

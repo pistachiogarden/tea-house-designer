@@ -3,6 +3,8 @@ import { IN } from './config.js';
 import { easeOutBack } from './ease.js';
 import { buildProp, buildString } from './furniture.js';
 import { makeGlowSprite } from './textures.js';
+import { showRoof, swingDoors } from './trailer.js';
+import { seeUniforms } from './seethrough.js';
 
 const POOL = 12;      // unshadowed point lights
 const SHADOW_POOL = 2; // shadowed point lights (lamps / fire)
@@ -170,6 +172,7 @@ export class Decor {
         for (const s of it.newWings) { const w = it.group.userData.wings[s]; if (w) w.scale.set(1, Math.min(1, 0.3 + k * 1.4), Math.max(0.01, easeOutBack(k))); }
         if (k >= 1) it.newWings = null;
       }
+      if (it.kind === 'prop' && it.obj.type === 'trailer') { showRoof(it.group, seeUniforms.uSee.value); swingDoors(it.group, dt); continue; }
       it.group.traverse((m) => { if (m.userData.flame) { m.scale.set(1 + Math.sin(t * 13 + m.id) * 0.08, 1 + Math.sin(t * 9.3) * 0.18 + Math.sin(t * 23) * 0.06, 1); } });
     }
     // assign emitters to the light pool, nearest to the camera first

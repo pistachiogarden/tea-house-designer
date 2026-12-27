@@ -1,5 +1,5 @@
 import { SHEET_L, SHEET_W, maxHole, levelTop, holeFromTop, BEAM_H, POST } from './config.js';
-import { isTea, isRack, lineZ, frontZ, backZ, pitchOf, moduleRow, teaSlots, gapOf, clothSpot } from './layout.js';
+import { isTea, isRack, lineZ, frontZ, backZ, pitchOf, moduleRow, moduleZ, teaSlots, gapOf, clothSpot, lineX, bandOf } from './layout.js';
 
 export const cellKey = (i, j) => `${i},${j}`;
 export const faceKey = (axis, a, b) => `${axis}|${a}|${b}`;
@@ -23,6 +23,7 @@ export class Design {
     this.layout = 'classic'; // or 'tea', see layout.js
     this.span = 96;
     this.depth = 48;
+    this.plots = new Map(); // grids of their own for buildings, see layout.js: number → { x, z, len, racks }
     this.cells = new Map();
     this.panels = new Map();
     this.props = [];
@@ -106,12 +107,26 @@ export class Design {
     return { minI, minJ, maxI, maxJ, maxH };
   }
 
+  /** A grid no building stands on. Grids left empty are forgotten first. */
+  newPlot(plot) {
+    const used = new Set([...this.cells.values()].map((c) => bandOf(c.i)));
+    for (const k of [...this.plots.keys()]) if (!used.has(k)) this.plots.delete(k);
+    let k = 0;
+    while (used.has(k)) k++;
+    this.plots.set(k, plot);
+    return k;
+  }
   /** Outside-of-upright extents, inches. */
   extents() {
-    const b = this.bounds();
-    if (!b) return null;
-    const PX = pitchOf(this), hp = POST / 2;
-    return { x0: b.minI * PX - hp, x1: (b.maxI + 1) * PX + hp, z0: frontZ(this, b.minJ) - hp, z1: backZ(this, b.maxJ) + hp, h: b.maxH };
+    if (!this.cells.size) return null;
+    const hp = POST / 2, e = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity, h: 0 };
+    for (const c of this.cells.values()) {
+      const x = lineX(this, c.i);
+      e.x0 = Math.min(e.x0, x - hp); e.x1 = Math.max(e.x1, x + pitchOf(this) + hp);
+      e.z0 = Math.min(e.z0, frontZ(this, c.j) - hp); e.z1 = Math.max(e.z1, backZ(this, c.j) + hp);
+      e.h = Math.max(e.h, c.h);
+    }
+    return e;
   }
 
   // ---------- faces & wall slots ----------
@@ -185,8 +200,8 @@ export class Design {
     }
     if (isTea(this) && axis === 'x' && tier === 0) {
       // the open gaps between racks have no bracing, so a whole 4 ft module there can be a doorway
-      const row = moduleRow(this, b), z = b * SHEET_W;
-      const start = lineZ(this, row) + POST, end = start + gapOf(this);
+      const row = moduleRow(this, b), z = moduleZ(this, b) + POST / 2;
+      const start = lineZ(this, row) + POST, end = start + gapOf(this, row);
       if (!isRack(this, row) && z >= start - 0.01 && z + SHEET_W <= end + 0.01) return { ok: true, remove: [], blockers: [] };
       return { ok: false, reason: 'Rack bracing is in the way here — on this wall, doors fit in the open gaps between racks.' };
     }
@@ -234,7 +249,7 @@ export class Design {
   }
 
   clear() {
-    this.cells.clear(); this.panels.clear(); this.props = []; this.strings = []; this.cloths.clear(); this.deckPaint.clear(); this.murals.clear();
+    this.cells.clear(); this.panels.clear(); this.props = []; this.strings = []; this.cloths.clear(); this.deckPaint.clear(); this.murals.clear(); this.plots.clear();
   }
   /** A sheet carried to another opening takes its painting along (inside stays inside). */
   moveMural(from, to, flip) {
@@ -260,6 +275,7 @@ export class Design {
       d: this.depth,
       seed: this.seed || undefined,
       n: this.name || undefined,
+      o: this.plots.size ? [...this.plots].map(([k, p]) => [k, r(p.x), r(p.z), p.len, p.racks]) : undefined,
       c: [...this.cells.values()].map((c) => [c.i, c.j, c.h, c.levels.map((l) => [l.hole, l.deck ? 1 : 0, l.front ? 1 : 0, l.back ? 1 : 0])]),
       p: [...this.panels.values()].map((p) => [p.axis, p.a, p.b, p.col, p.tier, PANEL_TYPES.indexOf(p.type), p.side, p.paint]),
       f: this.props.map((f) => [f.type, r(f.x), r(f.y), r(f.z), r(f.rot), f.color || '', f.variant || 0]),
@@ -279,6 +295,7 @@ export class Design {
     this.seed = d.seed || '';
     this.name = d.n || '';
     this.plan = d.plan || '';
+    for (const [k, x, z, len, racks] of d.o || []) this.plots.set(k, { x, z, len, racks });
     for (const [i, j, h, lv] of d.c || []) {
       this.cells.set(cellKey(i, j), { i, j, h, levels: lv.map(([hole, deck, front, back]) => ({ hole, deck: !!deck, front: front !== 0, back: back !== 0 })) });
     }
