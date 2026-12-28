@@ -1,13 +1,13 @@
 import { Design, cellKey, slotKey } from './design.js';
 import { levelTop } from './config.js';
-import { BAND, bandOf, isRack, lineX, lineZ, plotAt, rowRange, teaDeckSheets, cellAtPoint } from './layout.js';
+import { BAND, bandOf, isRack, lineX, lineZ, plotAt, rowRange, teaDeckSheets, cellAtPoint, STRAIGHT } from './layout.js';
 import { DEPTHS_FT } from './teaGenerator.js';
-import { shapeOf, contentsOf, clearFor, freePlot, sizeRect, fireOk } from './buildings.js';
+import { shapeOf, contentsOf, clearFor, freePlot, sizeRect, fireOk, takeAway } from './buildings.js';
 
 const PX = 147;
 const copy = (l) => ({ ...l });
 /** Floor and ceiling only: what a rack gets that was not there before. */
-const bare = (c) => c.levels.filter((l, k) => k === 0 || (k === c.levels.length - 1 && levelTop(l.hole) - levelTop(c.levels[0].hole) > 50)).map(copy);
+export const bare = (c) => c.levels.filter((l, k) => k === 0 || (k === c.levels.length - 1 && levelTop(l.hole) - levelTop(c.levels[0].hole) > 50)).map(copy);
 
 /**
  * Give a building another size and keep what it was: the bays that are still there keep their walls, doors, shelves, paint,
@@ -16,16 +16,18 @@ const bare = (c) => c.levels.filter((l, k) => k === 0 || (k === c.levels.length 
  * Returns null when there is no room for the new size, else { cells, lost }: the new bays and how many things did not fit.
  */
 export function resizeBuilding(d, cells, w, len) {
-  const old = shapeOf(d, cells);
+  let old = shapeOf(d, cells);
   if (!old || !DEPTHS_FT[len] || (old.w === w && old.len === len)) return null;
-  const inside = contentsOf(d, cells), skip = new Set(cells), own = new Set(inside.props);
+  let inside = contentsOf(d, cells);
+  const f = old.f, skip = new Set(cells), own = new Set(inside.props);
   // grow to the right and to the front; where something is in the way, to the left or the back
   let place = null;
   for (const left of [0, 1]) for (const back of [0, 1]) {
     const r = sizeRect(old.x0 - (left ? (w - old.w) * PX : 0), old.z0 - (back ? (len - old.len) * 12 : 0), w, len);
-    if (!place && !clearFor(d, r, skip, own)) place = { r, left };
+    if (!place && !clearFor(d, { ...r, f }, skip, own, { dock: true })) place = { r: { ...r, f }, left };
   }
   if (!place) return null;
+  if (f.a) { takeAway(d, cells); old = shapeOf(d, cells); inside = contentsOf(d, cells); } // a turned building is measured standing straight
 
   const ox = place.left ? w - old.w : 0, n0 = DEPTHS_FT[old.len], n1 = DEPTHS_FT[len], R0 = n0 * 2 - 2, R1 = n1 * 2 - 2, N0 = old.len / 4, N1 = len / 4;
   const L0 = old.len * 12, L1 = len * 12;
@@ -128,14 +130,14 @@ export function resizeBuilding(d, cells, w, len) {
 }
 
 /** Put a building made on a design of its own (standing on that design's grid 0) into this one, on a grid of its own. */
-export function standBuilding(d, t, { x0, z0 }) {
+export function standBuilding(d, t, { x0, z0, f = STRAIGHT }) {
   const all = [...t.cells.values()], i0 = Math.min(...all.map((c) => c.i)), j0 = Math.min(...all.map((c) => c.j)), P = plotAt(t, 0);
-  const dx = x0 + 1.5 - lineX(t, i0), dz = z0 + 1.5 - lineZ(t, j0);
-  const k = d.newPlot({ x: P.x + dx, z: P.z + dz, len: P.len, racks: P.racks }), D = k * BAND, out = [];
+  const dx = x0 + 1.5 - lineX(t, i0), dz = z0 + 1.5 - lineZ(t, j0), at = (x, z) => f.out(x + dx, z + dz), end = ([x, y, z]) => { const q = at(x, z); return [q[0], y, q[1]]; };
+  const [px, pz] = at(P.x, P.z), k = d.newPlot({ x: px, z: pz, rot: f.n, len: P.len, racks: P.racks }), D = k * BAND, out = [];
   for (const c of all) { const q = { ...c, i: c.i + D, j: c.j + D }; d.cells.set(cellKey(q.i, q.j), q); out.push(q); }
   for (const p of t.panels.values()) { const q = { ...p, a: p.a + D, b: p.b + D }; d.panels.set(slotKey(q.axis, q.a, q.b, q.col, q.tier), q); }
-  for (const p of t.props) d.props.push({ ...p, x: p.x + dx, z: p.z + dz });
-  for (const s of t.strings) d.strings.push({ ...s, a: [s.a[0] + dx, s.a[1], s.a[2] + dz], b: [s.b[0] + dx, s.b[1], s.b[2] + dz] });
+  for (const p of t.props) { const [x, z] = at(p.x, p.z); d.props.push({ ...p, x, z, rot: (p.rot || 0) + f.a }); }
+  for (const s of t.strings) d.strings.push({ ...s, a: end(s.a), b: end(s.b) });
   for (const [key, v] of t.cloths) d.cloths.set(moveKey(key, D), v);
   for (const [key, v] of t.murals) d.murals.set(moveKey(key, D), v);
   for (const [key, v] of t.deckPaint) d.deckPaint.set(moveKey(key, D), v);

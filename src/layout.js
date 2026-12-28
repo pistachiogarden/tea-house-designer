@@ -20,6 +20,8 @@ const mod2 = (j) => ((j % 2) + 2) % 2;
  * Every building can stand on a rack grid of its own, so it can be any size and be moved anywhere. Grid k owns the bays
  * numbered around k * BAND in both directions (and the wall modules around k * BAND), so bays on two grids never count
  * as neighbours. A plot says where its grid starts and how its racks are spread: `racks` racks over `len` feet.
+ * A building can grow past its racks in sections of 8 ft: a 4 ft gap and a 4 ft rack, so whole sheets still fit. Only designs
+ * from before that, if they went on with their usual gaps, are marked `even` and stay as they were.
  * Without an entry a grid starts at 0 and has three racks over 24 ft, as every design did before there were plots.
  */
 export const BAND = 400;
@@ -27,9 +29,38 @@ export const bandOf = (n) => Math.round(n / BAND);
 const HOME = { x: 0, z: 0, len: 24, racks: 3 };
 export const plotAt = (d, k) => (d.plots && d.plots.get(k)) || HOME;
 
+/**
+ * A grid can also be turned, in steps of 15°, about the point where it starts. Everything in this file that speaks of x and z
+ * means the grid's own, unturned ground ("own" coordinates); a frame carries points and directions between that and the world.
+ */
+export const TURN = Math.PI / 12;
+const same = (x, z) => [x, z];
+export const STRAIGHT = { a: 0, n: 0, x: 0, z: 0, out: same, back: same, dir: same, undir: same };
+/** A frame turned by any angle about a point. Same sense as rotation.y in three.js. */
+export function turnedBy(x0, z0, a, n = 0) {
+  const c = Math.cos(a), s = Math.sin(a), dir = (x, z) => [x * c + z * s, z * c - x * s], undir = (x, z) => [x * c - z * s, x * s + z * c];
+  return { a, n, x: x0, z: z0, dir, undir, out: (x, z) => { const q = dir(x - x0, z - z0); return [x0 + q[0], z0 + q[1]]; }, back: (x, z) => { const q = undir(x - x0, z - z0); return [x0 + q[0], z0 + q[1]]; } };
+}
+/** The same in whole steps of 15°. */
+export const turned = (x, z, n) => { n = ((n % 24) + 24) % 24; return n ? turnedBy(x, z, n * TURN, n) : STRAIGHT; };
+/** The frame of the grid that owns this bay, line or wall module number. */
+export const frameOf = (d, n) => { const P = plotAt(d, bandOf(n)); return P.rot ? turned(P.x, P.z, P.rot) : STRAIGHT; };
+
 export const isTea = (d) => d.layout === 'tea';
 const gapIn = (d, P) => (isTea(d) ? (P.len * 12 - P.racks * d.depth) / (P.racks - 1) : 0);
-export const gapOf = (d, j = 0) => gapIn(d, plotAt(d, bandOf(j)));
+const sections = (d, P) => d.depth === SHEET_W && !P.even;
+/** Do the buildings on the grid of row j grow by whole 8 ft sheets? */
+export const inSheets = (d, j) => isTea(d) && sections(d, plotAt(d, bandOf(j)));
+/** Where rack n starts, counted from the outside of rack 0. */
+function rackStart(d, P, n) {
+  if (!sections(d, P) || (n >= 0 && n < P.racks)) return n * (d.depth + gapIn(d, P));
+  return n < 0 ? n * SHEET_L : P.len * 12 + SHEET_W + (n - P.racks) * SHEET_L;
+}
+/** The open space in front of the rack in row j, or of the gap row j itself. */
+export function gapOf(d, j = 0) {
+  const k = bandOf(j), P = plotAt(d, k), n = Math.floor((j - k * BAND) / 2);
+  return isTea(d) ? rackStart(d, P, n + 1) - rackStart(d, P, n) - d.depth : 0;
+}
 export const isRack = (d, j) => !isTea(d) || mod2(j) === 0;
 
 /** Frame to frame along the beams, centre to centre. */
@@ -44,7 +75,7 @@ export const backZ = (d, j) => (isTea(d) ? lineZ(d, j + 1) : lineZ(d, j + 1) - H
 export function lineZ(d, j) {
   const k = bandOf(j), P = plotAt(d, k), q = j - k * BAND;
   if (!isTea(d)) return P.z + q * d.depth;
-  return P.z + Math.floor(q / 2) * (d.depth + gapIn(d, P)) + (mod2(q) ? d.depth - POST : 0);
+  return P.z + rackStart(d, P, Math.floor(q / 2)) + (mod2(q) ? d.depth - POST : 0);
 }
 /** Floor area a row covers: racks run outside face to outside face, gaps fill what is left between them. */
 export function rowRange(d, j) {
@@ -55,31 +86,32 @@ export const rowMid = (d, j) => (lineZ(d, j) + lineZ(d, j + 1)) / 2;
 /** Row on grid k for a distance from where that grid starts. */
 function rowIn(d, k, z) {
   if (!isTea(d)) return k * BAND + Math.floor(z / d.depth);
-  const period = d.depth + gapIn(d, plotAt(d, k)), n = Math.floor((z + HP) / period);
-  return k * BAND + n * 2 + (z + HP - n * period < d.depth ? 0 : 1);
+  const P = plotAt(d, k), y = z + HP, L = P.len * 12, out = sections(d, P);
+  const n = out && y < 0 ? Math.floor(y / SHEET_L) : out && y >= L ? P.racks - 1 + Math.floor((y - L + SHEET_W) / SHEET_L) : Math.floor(y / (d.depth + gapIn(d, P)));
+  return k * BAND + n * 2 + (y - rackStart(d, P, n) < d.depth ? 0 : 1);
 }
-const bayIn = (d, k, x, z) => { const P = plotAt(d, k); return { i: k * BAND + Math.floor((x - P.x) / pitchOf(d)), j: rowIn(d, k, z - P.z) }; };
+const bayIn = (d, k, wx, wz) => { const P = plotAt(d, k), [x, z] = frameOf(d, k * BAND).back(wx, wz); return { i: k * BAND + Math.floor((x - P.x) / pitchOf(d)), j: rowIn(d, k, z - P.z) }; };
 const grids = (d) => new Set([0, ...(d.plots ? d.plots.keys() : [])]);
-/** The bay that stands at a point, or undefined. */
+/** The bay that stands at a point in the world, or undefined. */
 export function cellAtPoint(d, x, z) {
   for (const k of grids(d)) { const b = bayIn(d, k, x, z), c = d.getCell(b.i, b.j); if (c) return c; }
   return undefined;
 }
 /** The bay a point falls in, standing or not: on the grid of the building there or close by, else on the first grid. */
-export function bayAt(d, x, z, grid = null) {
-  if (grid !== null) return bayIn(d, grid, x, z);
-  const c = cellAtPoint(d, x, z);
+export function bayAt(d, wx, wz, grid = null) {
+  if (grid !== null) return bayIn(d, grid, wx, wz);
+  const c = cellAtPoint(d, wx, wz);
   if (c) return { i: c.i, j: c.j };
   let best = 170, at = 0;
   for (const c of d.cells.values()) {
-    const [z0, z1] = rowRange(d, c.j), x0 = lineX(d, c.i), far = Math.hypot(Math.max(x0 - x, 0, x - x0 - pitchOf(d)), Math.max(z0 - z, 0, z - z1));
+    const [z0, z1] = rowRange(d, c.j), x0 = lineX(d, c.i), [x, z] = frameOf(d, c.i).back(wx, wz), far = Math.hypot(Math.max(x0 - x, 0, x - x0 - pitchOf(d)), Math.max(z0 - z, 0, z - z1));
     if (far < best) { best = far; at = bandOf(c.i); }
   }
-  return bayIn(d, at, x, z);
+  return bayIn(d, at, wx, wz);
 }
 
 /**
- * World position of u = 0 on a face. Between two back-to-back racks a sheet screws to the posts of the rack on its own side,
+ * Position of u = 0 on a face, on its own grid. Between two back-to-back racks a sheet screws to the posts of the rack on its own side,
  * so the plane depends on which side it hangs; without a side you get the middle (used for picking).
  */
 export function faceOrigin(d, axis, a, b, side = 0) {

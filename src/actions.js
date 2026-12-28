@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { PAINTS, FABRICS, CLOTHS, HEIGHTS, maxHole, levelTop, ftIn } from './config.js';
+import { KINDS, isSite, isFixed, kindName } from './site.js';
 import { PROP_TYPES, COUCH_SHAPES, RUG_STYLES } from './furniture.js';
 import { PATTERNS } from './cloth.js';
-import { cellAtPoint, clothSpot } from './layout.js';
+import { cellAtPoint, clothSpot, frameOf } from './layout.js';
 import { buildingAt, removeBuilding, fireOk } from './buildings.js';
+import { sectionsFor, sidesOf } from './extend.js';
+import { DOOR_HOLE } from './dock.js';
 
 /** Everything that can be added: [id, name, tool, variant of the tool, options]. The pictures are /thumbs/<id>.webp. */
 export const CATALOG = [
@@ -33,13 +36,22 @@ export const catalogWheel = (app) => CATALOG.map((c) => ({ id: c.id, label: c.na
  */
 const FITS = {
   floor: { seating: true, furniture: true, kitchen: true, fabric: ['rug', 'mat'], lights: ['lamp', 'lantern', 'string'] },
+  stage: { seating: true, furniture: true, kitchen: true, fabric: ['rug', 'mat'], lights: ['lamp', 'lantern', 'string'] }, // the floors of the real buildings
   roof: ['chair', 'stool', 'armchair', 'floorchair', 'table', 'lantern', 'string'],
   ground: { seating: true, furniture: ['table', 'shelving', 'whiteboard'], fabric: ['rug', 'mat'], lights: ['firepit', 'lantern', 'lamp', 'string'] },
   shelf: ['lantern', 'jug', 'pump'],
   rack: ['wrap', 'curtain', 'canopy', 'string', 'shelf'], // fabric belongs to the steel, never to a floor
 };
 const WALL_FITS = { seating: ['couch', 'armchair'], furniture: ['table', 'bookshelf', 'shelving', 'whiteboard'], kitchen: ['sink', 'fridge'], fabric: ['wrap', 'curtain'], lights: ['lamp'] };
-export const SURFACE = { ground: 'Add here', floor: 'Floor', roof: 'On top', shelf: 'On the shelf', rack: 'Rack' };
+/** New sections for a building: on the sides the clicked part belongs to, or on every side of its bay. */
+export function extendItems(app, t, all = false) {
+  const cell = cellOf(app, t), e = t && t.type === 'element' && app.builder.elementBoxes().get(t.id);
+  if (!cell) return [];
+  const sides = sidesOf(app.design, e ? e.ref : { key: t.id });
+  if (!sides.length && !all) return [];
+  return sectionsFor(app.design, cell, sides.length ? sides : undefined).map((s) => ({ id: `${s.side}${s.cells.length}`, label: `${s.side[0].toUpperCase()}${s.side.slice(1)} ${s.size}`, icon: 'extend', section: s, run: () => app.tools.extend(s) }));
+}
+export const SURFACE = { ground: 'Add here', floor: 'Floor', stage: 'Floor', roof: 'On top', shelf: 'On the shelf', rack: 'Rack' };
 export function surfaceWheel(app, spot) {
   const fits = FITS[spot.kind], entry = ([id, name]) => ({ id, label: name, thumb: id, run: () => app.tools.putDown(id, spot) });
   if (spot.kind === 'wall') {
@@ -52,11 +64,16 @@ export function surfaceWheel(app, spot) {
     ? fits.map((id) => entry(CATALOG.flatMap((c) => c.items).find((it) => it[0] === id)))
     : CATALOG.filter((c) => fits[c.id]).map((c) => ({ id: c.id, label: c.id === 'fabric' ? 'Rugs and mats' : c.name, icon: c.id === 'fabric' ? 'rug' : c.icon, children: c.items.filter((it) => fits[c.id] === true || (fits[c.id].includes(it[0]) && (it[0] !== 'firepit' || fireOk(app.design, spot.x, spot.z)))).map(entry) }));
   if (spot.kind === 'ground') items.unshift({ id: 'whole', label: 'Whole building', icon: 'building', run: () => app.creator.open({ at: spot }) }, { id: 'rack', label: 'Rack bay', icon: 'rack', run: () => addItem(app, ['rack', '', 'bays', 'add']) }, { id: 'trailer', label: 'The Mesa trailer', icon: 'trailer', run: () => app.tools.putDown('trailer', spot) });
+  if (spot.kind === 'rack') {
+    const more = extendItems(app, spot.thing);
+    if (more.length) return { title: 'Extend', items: [{ id: 'extend', label: 'Extend building', icon: 'extend', children: more }, ...items], at: 0 };
+  }
   // walls, beams and shelves are placed by pointing at the rack, so these pick up the tool
   if (spot.kind === 'floor') for (const id of ['walls', 'structure']) {
     const c = CATALOG.find((q) => q.id === id);
     items.push({ id, label: c.name, icon: c.icon, children: c.items.filter((it) => it[0] !== 'rack' && it[0] !== 'trailer').map((it) => ({ id: it[0], label: it[1], thumb: it[0], run: () => addItem(app, it) })) });
   }
+  if (spot.kind === 'floor') items.push(floorItem(app, spot.cell, spot.lv));
   return { title: SURFACE[spot.kind], items };
 }
 
@@ -86,9 +103,11 @@ export function dropBuilding(app, cells) {
   app.toast('Building removed. Ctrl+Z brings it back');
 }
 
-export const COLORED = new Set(['couch', 'armchair', 'stool', 'rug', 'floorchair', 'zafu', 'mat', 'trailer']);
+export const COLORED = new Set(['couch', 'armchair', 'stool', 'rug', 'floorchair', 'zafu', 'mat', 'trailer', 'camper', 'cargo', 'eagle']);
 const COLORS = [...FABRICS, ...CLOTHS];
-export const STYLES = { couch: COUCH_SHAPES.map((n, i) => [i, n]), rug: RUG_STYLES.map((n, i) => [i, n]), trailer: [[0, 'Roof on'], [1, 'Roof off']], chair: [[0, 'Black slat'], [1, 'Natural wood']], jug: [[0, 'No pump'], [1, 'Electric pump']], stairs: [48, 72, 96, 120].map((r) => [r, `${ftIn(r)} rise`]) };
+export const STYLES = { couch: COUCH_SHAPES.map((n, i) => [i, n]), rug: RUG_STYLES.map((n, i) => [i, n]), ...Object.fromEntries(['trailer', 'chiba', 'workshop'].map((k) => [k, [[0, 'Roof on'], [1, 'Roof off']]])), chair: [[0, 'Black slat'], [1, 'Natural wood']], jug: [[0, 'No pump'], [1, 'Electric pump']], stairs: [29, 48, 72, 96, 120].map((r) => [r, `${ftIn(r)} rise`]) };
+/** The heights a building's floor can have, as wheel or bar choices. */
+export const floorItem = (app, cell, lv) => ({ id: 'floor', label: 'Floor height', icon: 'height', children: [[0, 'On the ground'], [5, 'Half way up'], [DOOR_HOLE, 'Level with the Mesa’s door']].map(([hole, label]) => ({ id: hole, label, on: lv.hole === hole, run: () => app.tools.setFloor(cell, hole) })) });
 
 export const swatches = (cur, list, set) => list.map((c) => ({ id: c, label: '', color: c, on: cur === c, run: () => set(c) }));
 export const paints = (cur, set) => PAINTS.map((p) => ({ id: p.id, label: p.name, color: p.color || 'wood', on: cur === p.id, run: () => set(p.id) }));
@@ -121,14 +140,15 @@ export function actionsFor(app, t) {
     if (!p) { remove(() => T.removeProp(t.id)); return out; }
     const set = (o, s = 'cloth') => { edit(() => Object.assign(p, o), 'prop'); snd(s, { volume: 0.6 }); };
     if (COLORED.has(p.type)) out.push({ id: 'color', label: 'Colour', icon: 'paint', children: swatches(p.color || FABRICS[0], COLORS, (color) => set({ color })), any: (color) => set({ color }), cur: p.color || FABRICS[0] });
-    if (STYLES[p.type]) out.push({ id: 'style', label: p.type === 'couch' ? 'Shape' : p.type === 'trailer' ? 'Roof' : 'Style', icon: 'style', children: STYLES[p.type].map(([v, n]) => ({ id: v, label: n, on: (p.variant || (p.type === 'stairs' ? 96 : 0)) === v, run: () => (p.type === 'couch' && v === ((p.variant || 0) + 1) % 4 ? T.evolveCouch(p.id) : set({ variant: v }, 'pop')) })) });
+    if (STYLES[p.type]) out.push({ id: 'style', label: p.type === 'couch' ? 'Shape' : isSite(p) ? 'Roof' : 'Style', icon: 'style', children: STYLES[p.type].map(([v, n]) => ({ id: v, label: n, on: (p.variant || (p.type === 'stairs' ? 96 : 0)) === v, run: () => (p.type === 'couch' && v === ((p.variant || 0) + 1) % 4 ? T.evolveCouch(p.id) : set({ variant: v }, 'pop')) })) });
+    if (isFixed(p)) return out; // Chiba, the workshop and the dome stay where they are
     out.push({ id: 'rotate', label: 'Rotate', icon: 'rotate', key: 'R', stay: true, run: () => T.turnProp(p.id, 1) });
-    out.push({ id: 'copy', label: 'Place another', icon: 'copy', run: () => {
+    if (!KINDS[p.type]) out.push({ id: 'copy', label: 'Place another', icon: 'copy', run: () => {
       const s = app.settings;
       if (p.color) s.fabric = p.color;
       const k = { chair: 'chairStyle', couch: 'couchShape', rug: 'rugStyle', stairs: 'stairRise' }[p.type]; if (k) s[k] = p.variant || (k === 'stairRise' ? 96 : 0);
       const sub = p.type === 'jug' && p.variant ? 'pump' : p.type, tool = ['lamp', 'lantern', 'firepit'].includes(p.type) ? 'lights' : 'furnish';
-      T.sub[tool] = sub; app.selectTool(tool); T.ghostRot = p.rot;
+      T.sub[tool] = sub; app.selectTool(tool); const c = cellAtPoint(d, p.x, p.z); T.ghostRot = p.rot - (c ? frameOf(d, c.i).a : 0); // counted from the building it stands in
     } });
     remove(() => T.removeProp(p.id));
     return out;
@@ -152,6 +172,7 @@ export function actionsFor(app, t) {
     out.push({ id: 'height', label: 'Height', icon: 'height', children: T.heightPresets(L.cell).map((p) => ({ id: p.name, label: p.name, on: L.lv.hole === p.hole, run: () => to(p.hole) })) });
     out.push({ id: 'ply', label: L.lv.deck ? 'Take plywood off' : 'Lay plywood', icon: 'ply', run: () => { d.checkpoint(); const on = !L.lv.deck, kind = on ? 'deck' : 'beam'; for (const g of d.levelGroup(L.cell, L.lv)) T.applyDeck(g, on); T.selectLevel(L.cell, L.lv, kind); } });
   }
+  if (L && d.isFloor(L.cell, L.lv)) out.push(floorItem(app, L.cell, L.lv));
   if (wood) {
     out.push({ id: 'paint', label: 'Paint', icon: 'paint', children: paints(wood.get(), (id) => T.paintWood(wood, id)) });
     if (panelKey) out.push({ id: 'free', label: 'Free paint', icon: 'brush', run: () => { T.sub.paint = 'brush'; app.selectTool('paint'); } });
@@ -179,7 +200,7 @@ export function nameOf(app, t) {
   const b = app.tools.thingBox(t), s = b ? b.getSize(new THREE.Vector3()) : null;
   const it = t.type === 'prop' ? app.decor.items.get(t.id) : null, L = levelOf(app, t);
   let name;
-  if (it) name = it.kind === 'string' ? 'String lights' : (PROP_TYPES[it.obj.type] || {}).name;
+  if (it) name = it.kind === 'string' ? 'String lights' : kindName(it.obj) || (PROP_TYPES[it.obj.type] || {}).name;
   else if (t.type === 'cloth') name = { wrap: 'Rack wrap', curtain: 'Curtain', canopy: 'Ceiling cloth' }[(clothSpot(app.design, t.id) || {}).kind];
   else if (t.kind === 'deck' && s && Math.abs(s.x - 48) < 0.5 && Math.abs(s.z - 48) < 0.5) name = 'Half sheet (4×4, cut)';
   else if (L && app.design.isFloor(L.cell, L.lv)) name = 'Floor';

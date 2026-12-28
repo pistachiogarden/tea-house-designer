@@ -10,7 +10,7 @@ export const popUniforms = { uNow: { value: 0 } };
 //   aPop  = (pivot.xyz, birth time)      aAnim = (mode, p1, p2)
 //   mode 0 spring pop · 1 drop in from above with bounce + squash (decks, roofs)
 //        2 grow up from the ground (uprights, frames) · 3 tilt up from flat about the bottom edge (wall sheets;
-//          p1 = hinge axis 0:X 1:Z, p2 = side it falls toward) · 9 dissolve away (removed parts)
+//          p1 = where the wall faces, as an angle: 0 along Z, 90° along X, p2 = side it falls toward) · 9 dissolve away (removed parts)
 // Every mode also dissolves through layered noise with a warm glowing edge while it materialises.
 // ---------------------------------------------------------------------------
 const POP_VERT_HEAD = /* glsl */`
@@ -63,8 +63,9 @@ const POP_VERT_BODY = /* glsl */`
       float ang = (1.0 - s) * 1.5708 * (aAnim.z >= 0.0 ? 1.0 : -1.0);
       vec3 r = transformed - aPop.xyz;
       float c = cos(ang), sn = sin(ang);
-      if (aAnim.y < 0.5) r = vec3(r.x, r.y * c - r.z * sn, r.y * sn + r.z * c);
-      else r = vec3(r.y * sn + r.x * c, r.y * c - r.x * sn, r.z);
+      vec2 face = vec2(sin(aAnim.y), cos(aAnim.y));
+      float h = dot(r.xz, face);
+      r = vec3(r.x + face.x * (r.y * sn + h * c - h), r.y * c - h * sn, r.z + face.y * (r.y * sn + h * c - h));
       transformed = aPop.xyz + r;
     }
   }
@@ -107,7 +108,7 @@ export function patchPop(material) {
       .replace('#include <emissivemap_fragment>', POP_FRAG_EMIT);
   };
   const k = material.customProgramCacheKey?.bind(material);
-  material.customProgramCacheKey = () => (k ? k() : '') + '|pop2';
+  material.customProgramCacheKey = () => (k ? k() : '') + '|pop3';
   return material;
 }
 

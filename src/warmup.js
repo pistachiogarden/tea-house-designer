@@ -5,6 +5,7 @@ import { buildTeaHouse } from './layout.js';
 import { ClothLayer } from './cloth.js';
 import { MuralLayer } from './mural.js';
 import { buildProp, buildString, PROP_TYPES } from './furniture.js';
+import { KINDS } from './site.js';
 
 /**
  * Compile every shader behind the loading screen, so nothing stalls while landing or while the build assembles.
@@ -33,7 +34,7 @@ export async function warmUp({ renderer, scene, camera, world, materials, decor,
   props.scale.copy(structure.group.scale);
   let n = 0;
   const add = (make) => { try { const p = make(); p.group.position.set((n++ % 6) * 90 - 220, 0, 200 + Math.floor(n / 6) * 90); props.add(p.group); } catch (e) { console.warn('warm-up skipped an item', e); } };
-  for (const type of Object.keys(PROP_TYPES)) add(() => buildProp(materials, { id: 'warm', type, x: 0, y: 0, z: 0, rot: 0, variant: 0, color: '#c8873a' }));
+  for (const type of Object.keys(PROP_TYPES)) if (!KINDS[type]) add(() => buildProp(materials, { id: 'warm', type, x: 0, y: 0, z: 0, rot: 0, variant: 0, color: '#c8873a' }));
   add(() => buildProp(materials, { id: 'warm', type: 'jug', x: 0, y: 0, z: 0, rot: 0, variant: 1 }));
   add(() => buildString(materials, { id: 'warm', a: [0, 100, 0], b: [100, 100, 0] }));
   sample.add(props, new THREE.Sprite(decor.puffMat)); // and the landing dust

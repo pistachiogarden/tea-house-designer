@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POST, POST_GAUGE, HOLE_START, BEAM_H, BEAM_W, PLY_T, SHEET_L, SHEET_W, PAINTS, levelTop, IN } from './config.js';
 import { slotKey } from './design.js';
-import { isTea, isRack, frontZ, backZ, lineX, faceOrigin, teaDeckSheets, teaJoists, deckLift } from './layout.js';
+import { isTea, isRack, frontZ, backZ, lineX, faceOrigin, teaDeckSheets, teaJoists, deckLift, frameOf, turnedBy, STRAIGHT } from './layout.js';
 import { hashString } from './rng.js';
 import { popUniforms } from './materials.js';
 import { markOut, outOf } from './seethrough.js';
@@ -11,12 +11,17 @@ import { markOut, outOf } from './seethrough.js';
 // ---------------------------------------------------------------------------
 let CUR_OUT = null; // which way is out, while the sheets of an outside wall are emitted
 let CUR_KEY = null; // birth key of the element being emitted (set by StructureBuilder.birth)
+let CUR_F = STRAIGHT; // the ground of the building being emitted: turned about where its grid starts
 class Accum {
   constructor() { this.pos = []; this.nrm = []; this.uv = []; this.col = []; this.pop = []; this.anim = []; this.out = []; this.idx = []; this.ranges = []; this.vcount = 0; }
   begin(ref) { this._start = this.idx.length / 3; this._ref = ref; this._key = CUR_KEY; }
   end() { const s = this._start, e = this.idx.length / 3; if (e > s && this._ref) this.ranges.push([s, e, this._ref, this._key]); }
   quad(c, n, t1, t2, h1, h2, uvs, color, pop) {
     const b = this.vcount;
+    if (CUR_F.a) {
+      const dir = (v) => { const q = CUR_F.dir(v.x, v.z); return { x: q[0], y: v.y, z: q[1] }; }, p = CUR_F.out(c.x, c.z);
+      c = { x: p[0], y: c.y, z: p[1] }; n = dir(n); t1 = dir(t1); t2 = dir(t2);
+    }
     const sg = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
     for (let k = 0; k < 4; k++) {
       const [s1, s2] = sg[k];
@@ -123,7 +128,8 @@ export class StructureBuilder {
    * Birth time + animation for an element. New parts arrive in layers like a real build:
    * uprights grow, then bracing, beams spring on, decks/roofs drop in one by one, then wall sheets tilt up.
    */
-  birth(key, pivot, mode = 0, p1 = 0, p2 = 0) {
+  birth(key, own, mode = 0, p1 = 0, p2 = 0) {
+    const [wx, wz] = CUR_F.out(own[0], own[2]), pivot = [wx, own[1], wz];
     CUR_KEY = key;
     let b = this.births.get(key);
     if (b === undefined) {
@@ -179,6 +185,7 @@ export class StructureBuilder {
     const hp = POST / 2, g = POST_GAUGE;
     for (const { ci, j, h, t } of posts) {
       const k = `${ci},${j}:${t}`;
+      CUR_F = frameOf(d, ci);
       const x = lineX(d, ci), z = t ? backZ(d, j) : frontZ(d, j);
       const ref = { kind: 'post', ci, j };
       const pop = this.birth('post:' + k + ':' + h, [x, 0, z], 2);
@@ -202,6 +209,7 @@ export class StructureBuilder {
     // ---------------- frames (bracing) ----------------
     for (const [k, h] of frames) {
       const [ci, j] = k.split(',').map(Number);
+      CUR_F = frameOf(d, ci);
       const x = lineX(d, ci), z0 = frontZ(d, j) + hp, z1 = backZ(d, j) - hp;
       const ref = { kind: 'frame', ci, j };
       const pop = this.birth('frame:' + k + ':' + h, [x, 0, (z0 + z1) / 2], 2);
@@ -231,6 +239,7 @@ export class StructureBuilder {
     // ---------------- beams + decks ----------------
     const beamSeen = new Set();
     for (const c of d.cells.values()) {
+      CUR_F = frameOf(d, c.i);
       const x0 = lineX(d, c.i) + hp, x1 = lineX(d, c.i + 1) - hp;
       c.levels.forEach((lv, li) => {
         const top = levelTop(lv.hole);
@@ -275,11 +284,13 @@ export class StructureBuilder {
 
     if (isTea(d)) {
       for (const s of teaDeckSheets(d)) {
+        CUR_F = frameOf(d, s.i);
         const pop = this.birth(s.key, [s.x, s.top, s.z], 1, s.top);
         this.sheet(A, { kind: 'deck', i: s.i, j: s.j, li: s.li }, s.key, s.x, s.top + deckLift(s), s.z, 'deck', s.w, s.h, this.deckColor(s.key), pop);
       }
       const tint = new THREE.Color(1.0, 0.93, 0.82);
       for (const q of teaJoists(d)) {
+        CUR_F = frameOf(d, q.i);
         const pop = this.birth(`beam:joist:${q.i},${q.j}:${Math.round(q.x)}:${q.top}`, [q.x, q.top, (q.z0 + q.z1) / 2]);
         const fc = { acc: A.plyFace, uv: uvWorld((p) => 0.2 + (p.x - q.x + p.y - q.top) / 100, (p) => (p.z - q.z0) / (q.z1 - q.z0)) };
         A.plyFace.begin({ kind: 'deck', i: q.i, j: q.j, li: q.li });
@@ -292,6 +303,7 @@ export class StructureBuilder {
     const liveDoors = new Set();
     this.sheets = new Map(); // where every wall sheet ended up, for painting on
     for (const p of d.panels.values()) {
+      const F = (CUR_F = frameOf(d, p.a));
       const slots = d.faceSlots(p.axis, p.a, p.b);
       const s = slots.find((q) => q.col === p.col && q.tier === p.tier);
       if (!s) continue;
@@ -304,15 +316,15 @@ export class StructureBuilder {
       else { cx = fo.x + off; cz = fo.z + s.u + s.w / 2; plane = 'x'; }
       const cy = s.v + s.h / 2 + 0.25;
       if (p.type === 'open') continue;
-      const out = outOf(p.axis, ...d.faceCells(p.axis, p.a, p.b));
-      if (p.type === 'wall') this.sheets.set(key, { cx, cy, cz, plane, w: s.w, h: s.h, out });
+      const way = outOf(p.axis, ...d.faceCells(p.axis, p.a, p.b)), out = way && F.dir(...way);
+      if (p.type === 'wall') this.sheets.set(key, { cx, cy, cz, plane, w: s.w, h: s.h, out, f: F });
       if (p.type === 'door') {
         liveDoors.add(key); this.ensureDoor(p, key, cx, cy, cz, plane, s);
         this.doors.find((q) => q.key === key).pivot.traverse((o) => o.isMesh && markOut(o.geometry, out));
         continue;
       }
       CUR_OUT = out;
-      const pop = this.birth('panel:' + key + ':' + p.type + ':' + p.side, [cx, s.v, cz], 3, plane === 'z' ? 0 : 1, p.side);
+      const pop = this.birth('panel:' + key + ':' + p.type + ':' + p.side, [cx, s.v, cz], 3, (plane === 'z' ? 0 : Math.PI / 2) + F.a, p.side);
       if (p.type === 'window') {
         this.sheet(A, ref, key, cx, cy, cz, plane, s.w, s.h, 'poly', pop);
         // battens holding the twin-wall
@@ -332,7 +344,7 @@ export class StructureBuilder {
         this.sheet(A, ref, key, cx, cy, cz, plane, s.w, s.h, paint && paint.color ? paint.color : null, pop, s.orient === 'h');
       }
     }
-    CUR_OUT = null;
+    CUR_OUT = null; CUR_F = STRAIGHT;
     // remove stale doors
     this.doors = this.doors.filter((dr) => {
       if (liveDoors.has(dr.key)) return true;
@@ -458,9 +470,10 @@ export class StructureBuilder {
 
   ensureDoor(p, key, cx, cy, cz, plane, s) {
     let dr = this.doors.find((q) => q.key === key);
-    const sig = `${cx}|${cy}|${cz}|${p.side}|${p.paint}`;
+    const F = CUR_F, sig = `${cx}|${cy}|${cz}|${p.side}|${p.paint}|${F.a}`;
     if (dr && dr.sig === sig) return;
     if (dr) { this.group.remove(dr.pivot); this.doors = this.doors.filter((q) => q !== dr); }
+    CUR_F = STRAIGHT; // a door is made at its hinge and stands turned as a whole
     const A = { plyFace: new Accum(), plyEdge: new Accum(), paint: new Accum(), poly: new Accum(), zinc: new Accum() };
     const ref = { kind: 'door', key };
     const paint = PAINTS.find((q) => q.id === p.paint);
@@ -485,6 +498,8 @@ export class StructureBuilder {
     // hinge on the left edge of the slot
     if (plane === 'z') { pivot.position.set(cx - s.w / 2, cy, cz); }
     else { pivot.position.set(cx, cy, cz + s.w / 2); pivot.rotation.y = Math.PI / 2; }
+    [pivot.position.x, pivot.position.z] = F.out(pivot.position.x, pivot.position.z); pivot.rotation.y += F.a;
+    pivot.userData.turn = F.a;
     pivot.userData.baseRot = pivot.rotation.y;
     const prevAngle = dr ? dr.angle : 0;
     dr = { key, sig, pivot, angle: prevAngle, target: prevAngle, side: p.side, born: this.now() };
@@ -547,7 +562,17 @@ export class StructureBuilder {
     this.lifted = null; // the geometry shares its data with meshes that the rebuild throws away
   }
 
-  /** Bounding box (inches) of every placed element, by element key. */
+  /** The ground a part stands on: that of its building. */
+  frameOfRef(ref) { return frameOf(this.design, ref.key ? +ref.key.split('|')[1] : ref.ci !== undefined ? ref.ci : ref.i); }
+  /** Where a door is, as a box on ground turned with its building. */
+  doorBox(dr) {
+    const p = dr.pivot, a = p.userData.turn, box = new THREE.Box3();
+    if (!a) return box.setFromObject(p);
+    p.rotation.y -= a; p.updateWorldMatrix(true, true); box.setFromObject(p); p.rotation.y += a; p.updateWorldMatrix(true, true);
+    box.f = turnedBy(p.position.x, p.position.z, a);
+    return box;
+  }
+  /** Bounding box (inches) of every placed element, by element key. Measured on its building's own ground, `f`. */
   elementBoxes() {
     if (this._boxesFor === this.meshes) return this._boxes;
     const out = new Map(), v = new THREE.Vector3();
@@ -555,8 +580,13 @@ export class StructureBuilder {
       const pos = m.geometry.attributes.position, idx = m.geometry.index;
       for (const [s, e, ref, key] of m.userData.ranges) {
         let it = out.get(key);
-        if (!it) out.set(key, (it = { ref, box: new THREE.Box3() }));
-        for (let i = s * 3; i < e * 3; i++) it.box.expandByPoint(v.fromBufferAttribute(pos, idx.getX(i)));
+        if (!it) out.set(key, (it = { ref, box: new THREE.Box3(), f: this.frameOfRef(ref) }));
+        for (let i = s * 3; i < e * 3; i++) {
+          v.fromBufferAttribute(pos, idx.getX(i));
+          if (it.f.a) [v.x, v.z] = it.f.back(v.x, v.z);
+          it.box.expandByPoint(v);
+        }
+        it.box.f = it.f;
       }
     }
     this._boxes = out; this._boxesFor = this.meshes;

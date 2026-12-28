@@ -21,7 +21,7 @@ export class Wheel {
     window.addEventListener('pointerdown', (e) => {
       if (!this.isOpen) return;
       this.move(e);
-      const on = this.hov >= 0 || this.sub >= 0;
+      const on = this.hov >= 0 || this.sub >= 0 || this.mid;
       // off a light wheel the press goes through to the view, so a drag there works at once
       if (on || !this.light) { e.preventDefault(); e.stopPropagation(); }
       if (on && e.button === 0) this.choose(); else { this.dismissed = true; this.close(); }
@@ -29,13 +29,14 @@ export class Wheel {
     window.addEventListener('pointerup', () => setTimeout(() => { this.dismissed = false; }, 0));
     window.addEventListener('wheel', () => { if (this.isOpen && this.light) this.close(); }, { capture: true, passive: true });
   }
-  open(x, y, { title, items, at }, light = false) {
+  /** `hub` is an action of its own in the middle: { id, label, icon, run }. */
+  open(x, y, { title, items, at, hub = null }, light = false) {
     if (!items.length) return;
     this.app.controls.drag = null; this.app.renderer.domElement.style.cursor = '';
     const m = R3 + 16;
     this.x = Math.max(m, Math.min(innerWidth - m, x)); this.y = Math.max(m, Math.min(innerHeight - m, y));
     this.drawn = false; this.light = light; this.el.classList.toggle('light', light);
-    this.items = items; this.title = title; this.isOpen = true;
+    this.items = items; this.title = title; this.hub = hub; this.mid = false; this.isOpen = true;
     this.cat = at === undefined ? -1 : at; this.hov = -1; this.sub = -1; // cat is fanned out; hov and sub are pointed at
     this.app.ui.tag(null);
     this.draw();
@@ -54,6 +55,8 @@ export class Wheel {
     const n = this.items[i].children.length, step = Math.min(0.46, (TAU - 0.02) / n), mid = (i + 0.5) * (TAU / this.items.length);
     return { step, from: mid - (step * n) / 2, n };
   }
+  /** The choice that is pointed at. */
+  hot() { if (!this.isOpen) return null; return this.sub >= 0 && this.cat >= 0 ? this.items[this.cat].children[this.sub] : this.hov >= 0 ? this.items[this.hov] : null; }
   move(e) {
     if (!this.isOpen) return;
     const dx = e.clientX - this.x, dy = e.clientY - this.y, r = Math.hypot(dx, dy), a = norm(Math.atan2(dx, -dy));
@@ -63,12 +66,14 @@ export class Wheel {
       const f = this.arc(this.cat), k = Math.floor(norm(a - f.from) / f.step);
       if (k < f.n) sub = k;
     }
-    if (hov === this.hov && sub === this.sub) return;
-    this.hov = hov; this.sub = sub;
-    if (hov >= 0 || sub >= 0) this.app.audio.play('hover', { volume: 0.3, rate: sub >= 0 ? 1.15 : 0.95, pitch: 0.03, throttle: 0.02 });
+    const mid = !!this.hub && r <= R0;
+    if (hov === this.hov && sub === this.sub && mid === this.mid) return;
+    this.hov = hov; this.sub = sub; this.mid = mid;
+    if (hov >= 0 || sub >= 0 || mid) this.app.audio.play('hover', { volume: 0.3, rate: sub >= 0 ? 1.15 : 0.95, pitch: 0.03, throttle: 0.02 });
     this.mark();
   }
   choose() {
+    if (this.mid) { this.close(true); this.app.audio.play('select', { volume: 0.45 }); this.hub.run(); return; }
     const c = this.items[this.hov];
     if (c && c.children) { // open this category, or fold it away
       const shut = this.cat === this.hov;
@@ -103,7 +108,7 @@ export class Wheel {
     }
     const again = !this.el.classList.contains('hidden') && this.drawn; // only the first drawing blooms
     this.drawn = true;
-    this.el.innerHTML = `<div class="w-body ${again ? 'still' : ''}" style="left:${this.x}px;top:${this.y}px"><svg width="${S * 2}" height="${S * 2}" viewBox="${-S} ${-S} ${S * 2} ${S * 2}">${svg}</svg><div class="w-layer" style="width:${S * 2}px;height:${S * 2}px">${html}</div><div class="w-hub"><span></span></div></div>`;
+    this.el.innerHTML = `<div class="w-body ${again ? 'still' : ''}" style="left:${this.x}px;top:${this.y}px"><svg width="${S * 2}" height="${S * 2}" viewBox="${-S} ${-S} ${S * 2} ${S * 2}">${svg}</svg><div class="w-layer" style="width:${S * 2}px;height:${S * 2}px">${html}</div><div class="w-hub ${this.hub ? 'act' : ''}">${this.hub ? icon(this.hub.icon, 26) : ''}<span></span></div></div>`;
     this.mark();
   }
   mark() {
@@ -111,6 +116,8 @@ export class Wheel {
     this.el.querySelectorAll('[data-c]').forEach((e) => { e.classList.toggle('hot', +e.dataset.c === this.hov); e.classList.toggle('open', +e.dataset.c === this.cat); });
     this.el.querySelectorAll('[data-s]').forEach((e) => e.classList.toggle('hot', +e.dataset.s === this.sub));
     const open = this.items[this.cat];
-    this.el.querySelector('.w-hub').firstChild.textContent = (k && (k.label || open.label)) || (c && c.label) || (open && open.label) || this.title;
+    const hub = this.el.querySelector('.w-hub'), name = (k && (k.label || open.label)) || (c && c.label);
+    hub.classList.toggle('hot', this.mid); hub.classList.toggle('named', !!name);
+    hub.querySelector('span').textContent = name || (this.hub ? this.hub.label : (open && open.label) || this.title);
   }
 }

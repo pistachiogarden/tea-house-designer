@@ -138,7 +138,7 @@ export class World {
     // flat build pad within ~45m, rolling dunes beyond (meters)
     const r = Math.hypot(x, z);
     const n = this.nz ? this.nz.fbm(x * 0.008, z * 0.008, 4) * 9 + this.nz.fbm(x * 0.03 + 7, z * 0.03, 3) * 2.2 : 0;
-    return n * smooth(45, 160, r) + smooth(300, 900, r) * 18 * (this.nz ? this.nz.fbm(x * 0.002, z * 0.002, 2) + 0.4 : 0);
+    return n * (this.site ? smooth(100, 230, r) : smooth(45, 160, r)) + smooth(300, 900, r) * 18 * (this.nz ? this.nz.fbm(x * 0.002, z * 0.002, 2) + 0.4 : 0);
   }
 
   buildGround() {
@@ -215,6 +215,8 @@ export class World {
     this.group.add(this.mountains);
   }
 
+  /** Is this spot kept clear of rocks and scrub? On the real camp the whole yard is. */
+  cleared(x, z, small) { return !!this.site && (small ? this.site(x, z) : Math.hypot(x, z) < 96); }
   /** Rocks + pebbles laid out from the site seed. */
   setSiteSeed(seed) {
     this.siteSeed = seed;
@@ -241,7 +243,7 @@ export class World {
     const col = new THREE.Color();
     for (let i = 0; i < N; i++) {
       let x, z, r;
-      do { x = rng.float(-500, 500); z = rng.float(-500, 500); r = Math.hypot(x, z); } while (r < 28);
+      do { x = rng.float(-500, 500); z = rng.float(-500, 500); r = Math.hypot(x, z); } while (r < 28 || this.cleared(x, z));
       const sc = rng.float(0.25, 1.0) * (r > 120 ? rng.float(1, 4.5) : 1) * (rng.chance(0.08) ? 2.2 : 1);
       p.set(x, this.terrainHeight(x, z) - sc * 0.15, z);
       q.setFromEuler(new THREE.Euler(rng.float(-0.3, 0.3), rng.float(0, 6.28), rng.float(-0.3, 0.3)));
@@ -260,7 +262,7 @@ export class World {
     for (let i = 0; i < NP; i++) {
       const a = rng.float(0, Math.PI * 2), r = Math.sqrt(rng.next()) * 140 + 2;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
-      const sc = rng.float(0.02, 0.09) * (r > 30 ? 2 : 1);
+      const sc = this.cleared(x, z, true) ? 0 : rng.float(0.02, 0.09) * (r > 30 && !this.site ? 2 : 1);
       p.set(x, this.terrainHeight(x, z), z);
       q.setFromEuler(new THREE.Euler(rng.float(0, 3), rng.float(0, 6), 0));
       s.set(sc, sc * 0.6, sc * rng.float(0.8, 1.4));
@@ -296,7 +298,7 @@ export class World {
     for (let tries = 0; n < N && tries < N * 4; tries++) {
       const a = rng.float(0, Math.PI * 2), r = 18 + Math.pow(rng.next(), 0.7) * 520;
       const x = Math.cos(a) * r, z = Math.sin(a) * r;
-      if (rng.next() > 0.35 + smooth(18, 60, r) * 0.65) continue; // thinner near the build pad
+      if (rng.next() > 0.35 + smooth(18, 60, r) * 0.65 || this.cleared(x, z)) continue; // thinner near the build pad
       const sc = rng.float(0.18, 0.55) * (rng.chance(0.1) ? 1.6 : 1);
       p.set(x, this.terrainHeight(x, z) - 0.03, z);
       q.setFromEuler(new THREE.Euler(0, rng.float(0, 6.28), 0));

@@ -1,5 +1,5 @@
 import { SHEET_L, SHEET_W, maxHole, levelTop, holeFromTop, BEAM_H, POST } from './config.js';
-import { isTea, isRack, lineZ, frontZ, backZ, pitchOf, moduleRow, moduleZ, teaSlots, gapOf, clothSpot, lineX, bandOf } from './layout.js';
+import { isTea, isRack, lineZ, frontZ, backZ, pitchOf, moduleRow, moduleZ, teaSlots, gapOf, clothSpot, lineX, bandOf, frameOf, plotAt, BAND } from './layout.js';
 
 export const cellKey = (i, j) => `${i},${j}`;
 export const faceKey = (axis, a, b) => `${axis}|${a}|${b}`;
@@ -23,7 +23,7 @@ export class Design {
     this.layout = 'classic'; // or 'tea', see layout.js
     this.span = 96;
     this.depth = 48;
-    this.plots = new Map(); // grids of their own for buildings, see layout.js: number → { x, z, len, racks }
+    this.plots = new Map(); // grids of their own for buildings, see layout.js: number → { x, z, len, racks, rot, even }
     this.cells = new Map();
     this.panels = new Map();
     this.props = [];
@@ -32,6 +32,7 @@ export class Design {
     this.deckPaint = new Map(); // painted floor / ceiling sheets: deck key → paint id
     this.cloths = new Map(); // fabric on the racks: spot key (see clothSpot) → { color, pattern, variant }
     this.seed = '';
+    this.site = ''; // 'mars' stands on the real camp, see site.js
     this.plan = ''; // what the generator was asked for, see generator.js
     this.listeners = new Set();
     this.undoStack = [];
@@ -78,8 +79,8 @@ export class Design {
     }
     return out;
   }
-  /** The floor: a rack's lowest plywood level, down near the ground. It is fixed in place. */
-  isFloor(cell, lv) { return lv.hole <= 6 && !!(lv.deck && lv.front && lv.back) && !cell.levels.some((l) => l.hole < lv.hole); }
+  /** The floor: a rack's lowest plywood level, down near the ground, or raised as a whole (see dock.js). */
+  isFloor(cell, lv) { return (lv.hole <= 6 || !!lv.raised) && !!(lv.deck && lv.front && lv.back) && !cell.levels.some((l) => l.hole < lv.hole); }
   removeCell(i, j) {
     const ok = this.cells.delete(cellKey(i, j));
     if (ok) this.prunePanels();
@@ -121,9 +122,11 @@ export class Design {
     if (!this.cells.size) return null;
     const hp = POST / 2, e = { x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity, h: 0 };
     for (const c of this.cells.values()) {
-      const x = lineX(this, c.i);
-      e.x0 = Math.min(e.x0, x - hp); e.x1 = Math.max(e.x1, x + pitchOf(this) + hp);
-      e.z0 = Math.min(e.z0, frontZ(this, c.j) - hp); e.z1 = Math.max(e.z1, backZ(this, c.j) + hp);
+      const x0 = lineX(this, c.i) - hp, z0 = frontZ(this, c.j) - hp, z1 = backZ(this, c.j) + hp, F = frameOf(this, c.i);
+      for (const px of [x0, x0 + pitchOf(this) + POST]) for (const pz of [z0, z1]) {
+        const [x, z] = F.out(px, pz);
+        e.x0 = Math.min(e.x0, x); e.x1 = Math.max(e.x1, x); e.z0 = Math.min(e.z0, z); e.z1 = Math.max(e.z1, z);
+      }
       e.h = Math.max(e.h, c.h);
     }
     return e;
@@ -266,19 +269,20 @@ export class Design {
 
   // ---------- serialization ----------
   toData() {
-    const r = (v) => Math.round(v * 100) / 100;
+    const r = (v) => Math.round(v * 100) / 100, fine = (v) => Math.round(v * 1e4) / 1e4;
     return {
-      v: 3,
+      v: 4,
       plan: this.plan || undefined,
       y: isTea(this) ? 1 : undefined,
       s: this.span,
       d: this.depth,
       seed: this.seed || undefined,
+      w: this.site || undefined,
       n: this.name || undefined,
-      o: this.plots.size ? [...this.plots].map(([k, p]) => [k, r(p.x), r(p.z), p.len, p.racks]) : undefined,
-      c: [...this.cells.values()].map((c) => [c.i, c.j, c.h, c.levels.map((l) => [l.hole, l.deck ? 1 : 0, l.front ? 1 : 0, l.back ? 1 : 0])]),
+      o: this.plots.size ? [...this.plots].map(([k, p]) => [k, r(p.x), r(p.z), p.len, p.racks, ...(p.even ? [fine(p.rot || 0), 1] : p.rot ? [fine(p.rot)] : [])]) : undefined,
+      c: [...this.cells.values()].map((c) => [c.i, c.j, c.h, c.levels.map((l) => [l.hole, l.deck ? 1 : 0, l.front ? 1 : 0, l.back ? 1 : 0, ...(l.raised ? [1] : [])])]),
       p: [...this.panels.values()].map((p) => [p.axis, p.a, p.b, p.col, p.tier, PANEL_TYPES.indexOf(p.type), p.side, p.paint]),
-      f: this.props.map((f) => [f.type, r(f.x), r(f.y), r(f.z), r(f.rot), f.color || '', f.variant || 0]),
+      f: this.props.map((f) => [f.type, r(f.x), r(f.y), r(f.z), fine(f.rot), f.color || '', f.variant || 0]),
       l: this.strings.map((s) => [...s.a.map(r), ...s.b.map(r), r(s.sag), s.color || '']),
       m: this.murals.size ? [...this.murals] : undefined,
       dp: this.deckPaint.size ? [...this.deckPaint] : undefined,
@@ -293,11 +297,12 @@ export class Design {
     this.span = d.s || 96;
     this.depth = d.d || 48;
     this.seed = d.seed || '';
+    this.site = d.w || '';
     this.name = d.n || '';
     this.plan = d.plan || '';
-    for (const [k, x, z, len, racks] of d.o || []) this.plots.set(k, { x, z, len, racks });
+    for (const [k, x, z, len, racks, rot, even] of d.o || []) this.plots.set(k, { x, z, len, racks, rot: rot || 0, even: !!even });
     for (const [i, j, h, lv] of d.c || []) {
-      this.cells.set(cellKey(i, j), { i, j, h, levels: lv.map(([hole, deck, front, back]) => ({ hole, deck: !!deck, front: front !== 0, back: back !== 0 })) });
+      this.cells.set(cellKey(i, j), { i, j, h, levels: lv.map(([hole, deck, front, back, raised]) => ({ hole, deck: !!deck, front: front !== 0, back: back !== 0, ...(raised ? { raised: true } : {}) })) });
     }
     for (const [axis, a, b, col, tier, t, side, paint] of d.p || []) {
       this.panels.set(slotKey(axis, a, b, col, tier), { axis, a, b, col, tier, type: PANEL_TYPES[t] || 'wall', side, paint: paint || 'natural' });
@@ -313,7 +318,11 @@ export class Design {
       for (const p of this.props) p.x -= dx(p.x);
       for (const s of this.strings) { s.a[0] -= dx(s.a[0] + 1); s.b[0] -= dx(s.b[0] - 1); }
     }
-    if (d.v !== 3) this.prunePanels();
+    if (!(d.v >= 4) && isTea(this)) for (const c of this.cells.values()) { // rows past the usual racks used to keep the usual gaps
+      const k = bandOf(c.j), P = plotAt(this, k), q = c.j - k * BAND;
+      if ((q < 0 || q > P.racks * 2 - 2) && !P.even) this.plots.set(k, { ...P, even: true });
+    }
+    if (!(d.v >= 3)) this.prunePanels();
     this.emit('load');
   }
 }

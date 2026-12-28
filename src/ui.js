@@ -4,7 +4,7 @@ import { computeSpecs } from './exporter.js';
 import { PLANS, ROOMS } from './generator.js';
 import { PATTERNS } from './cloth.js';
 import { icon } from './icons.js';
-import { actionsFor, buildingOf, placeWheel, nameOf, currentItem, COLORED, STYLES } from './actions.js';
+import { actionsFor, extendItems, buildingOf, placeWheel, nameOf, currentItem, COLORED, STYLES } from './actions.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -43,7 +43,7 @@ export class UI {
     let html = '';
     if (tool === 'create' && app.creator.replace) html = '<div class="bar-title"><b>Redesigning</b><span>Click a room to change just that one</span></div>' + btn({ id: 'done', label: 'Done', icon: 'close', showKey: 'Esc', run: () => app.creator.close() });
     else if (tool === 'create') html = '<div class="bar-title"><b>Choose a spot</b><span>Click the ground to move it</span></div>' + btn({ id: 'done', label: 'Cancel', icon: 'close', showKey: 'Esc', run: () => app.creator.close() });
-    else if (tool === 'move') html = '<div class="bar-title"><b>Moving the building</b><span>Click to set it down. Arrow keys nudge it 1 ft</span></div>' + btn({ id: 'done', label: 'Cancel', icon: 'close', showKey: 'Esc', run: () => app.selectTool('look') });
+    else if (tool === 'move') html = '<div class="bar-title"><b>Moving the building</b><span>Scroll to turn it 15°. Click to set it down</span></div>' + btn({ id: 'done', label: 'Cancel', icon: 'close', showKey: 'Esc', run: () => app.selectTool('look') });
     else if (tool === 'look' && !t) {
       html = '<div class="bar-hint">Left click to edit</div>';
     } else if (tool === 'look') {
@@ -53,7 +53,7 @@ export class UI {
     bar.innerHTML = html;
     // a piece of a building also offers the two bigger choices, on their own above the bar
     const home = t && buildingOf(app, t), top = $('#bar-top');
-    top.innerHTML = home ? btn({ id: 'place', label: 'Place objects', icon: 'sofa', run: () => this.placeObjects() }) + btn({ id: 'design', label: 'Design building', icon: 'building', run: () => app.creator.open({ replace: home.cells, cell: home.cell }) }) + btn({ id: 'move', label: 'Move', icon: 'move', run: () => T.startMove(home.cells) }) : '';
+    top.innerHTML = home ? btn({ id: 'place', label: 'Place objects', icon: 'sofa', run: () => this.placeObjects() }) + btn({ id: 'design', label: 'Design building', icon: 'building', run: () => app.creator.open({ replace: home.cells, cell: home.cell }) }) + btn({ id: 'move', label: 'Move', icon: 'move', run: () => T.startMove(home.cells) }) + btn({ id: 'extend', label: 'Extend', icon: 'extend', run: () => this.extendMenu(t) }) : '';
     top.classList.toggle('hidden', !home);
     top.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => this.act(b.dataset.a)));
     bar.classList.toggle('sel', tool !== 'look' || !!t);
@@ -62,6 +62,12 @@ export class UI {
     if (this.popId) { if (this.lists[this.popId]) this.drawPop(); else this.closePop(true); }
     const sig = tool + (t ? t.id : '');
     if (sig !== this._barSig) { this._barSig = sig; for (const el of [bar, top]) { el.classList.remove('swap'); void el.offsetWidth; el.classList.add('swap'); } }
+  }
+  /** New 12′ sections for the building, on the side that was clicked. */
+  extendMenu(t) {
+    const app = this.app, items = extendItems(app, t, true), m = app.tools.mouse;
+    if (!items.length) { app.toast('There is no open side to extend here'); return; }
+    app.wheel.open(m.sx ?? innerWidth / 2, m.sy ?? innerHeight / 2, { title: 'Extend', items }, true);
   }
   /** The wheel of things that fit where the piece was clicked. Without such a spot: everything, to place by hand. */
   placeObjects() {

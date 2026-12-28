@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { patchSeeThrough, markOut, outOf } from './seethrough.js';
 import { IN, POST } from './config.js';
-import { clothSpot } from './layout.js';
+import { clothSpot, frameOf } from './layout.js';
 import { popUniforms } from './materials.js';
 import { hashString } from './rng.js';
 
@@ -165,9 +165,11 @@ export class ClothLayer {
     for (const q of s.cloth) add(q, clothMaterial(this.M, c.color, c.pattern));
     for (const q of s.rope) add(q, ropeMat(this.M));
     if (s.rod) add(s.rod, this.M.brass);
-    g.position.set(sp.x, sp.y1, sp.z);
+    const F = this.frame(sp.key), [x, z] = F.out(sp.x, sp.z);
+    g.position.set(x, sp.y1, z); g.rotation.y = F.a;
     return g;
   }
+  frame(key) { return frameOf(this.design, +key.split('|')[1]); }
   /** Fabric on an outside wall opens up together with the wall. */
   outside(key) {
     const d = this.design, [kind, a, j, t] = key.split('|').map((v, i) => (i ? +v : v));
@@ -180,7 +182,8 @@ export class ClothLayer {
       const sp = clothSpot(this.design, key);
       if (!sp) continue;
       live.add(key);
-      const shape = JSON.stringify([sp, c.variant]), sig = shape + c.color + c.pattern, was = this.items.get(key), mark = (g) => g.traverse((m) => m.isMesh && markOut(m.geometry, this.outside(key)));
+      const F = this.frame(key), o = this.outside(key), out = o && F.dir(...o);
+      const shape = JSON.stringify([sp, c.variant, F.a]), sig = shape + c.color + c.pattern, was = this.items.get(key), mark = (g) => g.traverse((m) => m.isMesh && markOut(m.geometry, out));
       if (was) mark(was.group);
       if (was && was.sig === sig) continue;
       if (was) this.drop(key);

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { IN } from './config.js';
 import { seatsOf } from './furniture.js';
+import { turnedBy } from './layout.js';
+import { DOORSTEP } from './site.js';
 
 const SIT_EYE = 0.66, REACH = 2.3; // eye above the seat, and how close you must be to use something
 const EYE = 1.45, TALL = 1.55, RADIUS = 0.21, // eyes 4′9″ up, about 5′1″ tall
@@ -31,8 +33,9 @@ export class Walker {
     if (e) {
       const quarter = (e.x0 + e.x1) / 2 + Math.min(72, (e.x1 - e.x0) / 4);
       this.feet.set(quarter * IN, 0, e.z1 * IN + 3);
-    } else this.feet.set(0, 0, 4);
-    this.yaw = 0; this.pitch = 0; // yaw 0 looks toward -z
+    } else if (app.design.site) this.feet.set(DOORSTEP.x * IN, 0, DOORSTEP.z * IN);
+    else this.feet.set(0, 0, 4);
+    this.yaw = !e && app.design.site ? DOORSTEP.yaw : 0; this.pitch = 0; // yaw 0 looks toward -z
     this.y = 0;
 
     this._move = (ev) => {
@@ -165,7 +168,7 @@ export class Walker {
     const { design, builder, decor, version } = this.app;
     if (this.version !== version) {
       this.version = version;
-      const m = (b) => new THREE.Box3(b.min.clone().multiplyScalar(IN), b.max.clone().multiplyScalar(IN));
+      const m = (b) => Object.assign(new THREE.Box3(b.min.clone().multiplyScalar(IN), b.max.clone().multiplyScalar(IN)), { f: b.f });
       this.fixed = [];
       for (const { box, ref } of builder.elementBoxes().values()) {
         const p = ref.kind === 'panel' ? design.panels.get(ref.key) : null;
@@ -178,21 +181,30 @@ export class Walker {
         // use the settled pose, not a mid-bounce one
         const s = it.group.scale.clone(), y = it.group.position.y;
         it.group.scale.set(1, 1, 1); it.group.position.y = it.obj.y;
+        // at an angle: measured straight, and turned as a box
+        const rot = it.obj.rot || 0, f = Math.abs(Math.sin(rot * 2)) > 0.002 ? turnedBy(it.obj.x, it.obj.z, rot) : null, put = (b) => this.fixed.push(Object.assign(b, { f }));
+        if (f) it.group.rotation.y = 0;
         it.group.updateWorldMatrix(true, true);
         // couches collide piece by piece, so you can walk into the middle of an L or a U
         const own = it.group.userData;
-        if (it.obj.type === 'trailer') {
-          for (const b of own.solids) this.fixed.push(b.clone().applyMatrix4(it.group.matrixWorld));
-          for (const door of own.doors) this.swinging.push({ door, box: door.box.clone().applyMatrix4(it.group.matrixWorld) });
-        } else if (it.obj.type === 'couch') it.group.traverse((o) => { if (o.isMesh) this.fixed.push(new THREE.Box3().setFromObject(o)); });
-        else this.fixed.push(new THREE.Box3().setFromObject(it.group));
+        if (own.solids) { // trailers and buildings bring their own boxes
+          for (const b of own.solids) put(b.clone().applyMatrix4(it.group.matrixWorld));
+          for (const door of own.doors || []) this.swinging.push({ door, box: Object.assign(door.box.clone().applyMatrix4(it.group.matrixWorld), { f }) });
+        } else if (it.obj.type === 'couch') it.group.traverse((o) => { if (o.isMesh) put(new THREE.Box3().setFromObject(o)); });
+        else put(new THREE.Box3().setFromObject(it.group));
+        if (f) { it.group.rotation.y = rot; it.group.updateWorldMatrix(true, true); }
         it.group.scale.copy(s); it.group.position.y = y;
       }
     }
-    return [...this.fixed, ...this.swinging.filter((s) => !s.door.open).map((s) => s.box), ...builder.doors.map((d) => new THREE.Box3().setFromObject(d.pivot))];
+    return [...this.fixed, ...this.swinging.filter((s) => !s.door.open).map((s) => s.box), ...builder.doors.map((d) => builder.doorBox(d))];
+  }
+  /** Is a point on the ground (metres) over a box, give or take r? */
+  over(b, x, z, r) {
+    if (b.f && b.f.a) { const p = b.f.back(x / IN, z / IN); x = p[0] * IN; z = p[1] * IN; }
+    return b.max.x > x - r && b.min.x < x + r && b.max.z > z - r && b.min.z < z + r;
   }
   hits(boxes, x, y, z, r = RADIUS) {
-    return boxes.filter((b) => b.max.x > x - r && b.min.x < x + r && b.max.z > z - r && b.min.z < z + r && b.max.y > y + STEP && b.min.y < y + TALL);
+    return boxes.filter((b) => b.max.y > y + STEP && b.min.y < y + TALL && this.over(b, x, z, r));
   }
 
   update(dt) {
@@ -212,15 +224,16 @@ export class Walker {
 
     const boxes = this.solids();
     const stuck = new Set(this.hits(boxes, f.x, f.y, f.z)); // never trap the player inside something they already overlap
-    for (const ax of ['x', 'z']) {
-      const n = f.clone(); n[ax] += this.vel[ax] * dt;
-      if (this.hits(boxes, n.x, f.y, n.z).some((b) => !stuck.has(b))) this.vel[ax] = 0;
-      else f[ax] = n[ax];
+    // one direction at a time, along the sides of what is in the way, so you slide along a wall at any angle
+    const wall = this.hits(boxes, f.x + this.vel.x * dt, f.y, f.z + this.vel.z * dt).find((b) => !stuck.has(b)), turn = wall && wall.f ? wall.f.a : 0;
+    for (const [ux, uz] of [[Math.cos(turn), -Math.sin(turn)], [Math.sin(turn), Math.cos(turn)]]) {
+      const v = this.vel.x * ux + this.vel.z * uz, x = f.x + ux * v * dt, z = f.z + uz * v * dt;
+      if (this.hits(boxes, x, f.y, z).some((b) => !stuck.has(b))) { this.vel.x -= ux * v; this.vel.z -= uz * v; } else { f.x = x; f.z = z; }
     }
 
     // floor under the feet: decks, furniture tops, stair treads or the ground
     let floor = 0;
-    for (const b of boxes) if (b.max.x > f.x - 0.12 && b.min.x < f.x + 0.12 && b.max.z > f.z - 0.12 && b.min.z < f.z + 0.12 && b.max.y <= f.y + STEP) floor = Math.max(floor, b.max.y);
+    for (const b of boxes) if (b.max.y <= f.y + STEP && this.over(b, f.x, f.z, 0.12)) floor = Math.max(floor, b.max.y);
     if (this.stairs.length) {
       this.ray.set(new THREE.Vector3(f.x, f.y + STEP, f.z), new THREE.Vector3(0, -1, 0));
       this.ray.far = 30;
@@ -233,7 +246,7 @@ export class Walker {
       this.grounded = false;
       this.vel.y -= 9.8 * dt;
       let ny = f.y + this.vel.y * dt;
-      if (this.vel.y > 0 && boxes.some((b) => !stuck.has(b) && b.min.y >= f.y + TALL - 0.02 && b.min.y < ny + TALL && b.max.x > f.x - RADIUS && b.min.x < f.x + RADIUS && b.max.z > f.z - RADIUS && b.min.z < f.z + RADIUS)) { this.vel.y = 0; ny = f.y; }
+      if (this.vel.y > 0 && boxes.some((b) => !stuck.has(b) && b.min.y >= f.y + TALL - 0.02 && b.min.y < ny + TALL && this.over(b, f.x, f.z, RADIUS))) { this.vel.y = 0; ny = f.y; }
       if (ny <= floor) { ny = floor; this.vel.y = 0; this.grounded = true; app.audio.play('step', { volume: 0.5 }); }
       f.y = ny;
     }

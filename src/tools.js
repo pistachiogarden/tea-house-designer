@@ -2,10 +2,13 @@ import * as THREE from 'three';
 import { seenThrough } from './seethrough.js';
 import { IN, POST, BEAM_H, levelTop, holeFromTop, maxHole, ftIn, HOLE_PITCH, PLY_T, PAINTS } from './config.js';
 import { slotKey, newId } from './design.js';
-import { isTea, isRack, frontZ, backZ, pitchOf, lineX, rowMid, rowRange, bayAt, bandOf, cellAtPoint, faceOrigin, allFaces, clothSpots, clothSpot, clothBox } from './layout.js';
+import { isTea, isRack, frontZ, backZ, pitchOf, lineX, rowMid, rowRange, bayAt, bandOf, cellAtPoint, faceOrigin, allFaces, clothSpots, clothSpot, clothBox, frameOf, turnedBy, TURN, STRAIGHT } from './layout.js';
 import { PATTERNS } from './cloth.js';
-import { actionsFor, levelOf, surfaceWheel } from './actions.js';
-import { roomAt, buildingAt, boxOf, fireOk, trailerOk, trailerSpot, trailerOnBay, bayTaken, trailers, trailerRect, listBuildings, contentsOf, clearFor, lineUp, moveBuilding } from './buildings.js';
+import { actionsFor, buildingOf, levelOf, surfaceWheel } from './actions.js';
+import { extendBuilding, rectOf, groundPlan, standFrame } from './extend.js';
+import { KINDS, isSite, isFixed, kindName } from './site.js';
+import { dockShift, dockTurn, dockState, trailerParts, raiseFloor } from './dock.js';
+import { roomAt, buildingAt, boxOf, fireOk, trailerOk, trailerSpot, trailerOnBay, bayTaken, trailers, parked, trailerRect, listBuildings, contentsOf, clearFor, lineUp, moveBuilding, movedRect, middleOf, carrier, shortest, within, cornersOf } from './buildings.js';
 import { buildProp, buildString, PROP_TYPES, MAT_SIZE, MAT_T, COUCH_SHAPES } from './furniture.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
@@ -40,7 +43,21 @@ export class ToolController {
 
   get d() { return this.app.design; }
   get PX() { return pitchOf(this.d); }
-  midZ(j) { return rowMid(this.d, j); }
+  /** The middle of a bay in the world, inches. */
+  midOf(i, j, y = 0) { const [x, z] = frameOf(this.d, i).out(lineX(this.d, i) + this.PX / 2, rowMid(this.d, j)); return V(x, y, z); }
+  /** The mouse ray in inches, as seen from the ground of the building that owns a bay number (see frameOf). */
+  ownRays() {
+    const o = this.ray.ray.origin.clone().divideScalar(IN), dir = this.ray.ray.direction, seen = new Map();
+    return (n) => {
+      const k = bandOf(n);
+      if (!seen.has(k)) {
+        const F = frameOf(this.d, n), p = o.clone(), v = dir.clone();
+        if (F.a) { [p.x, p.z] = F.back(o.x, o.z); [v.x, v.z] = F.undir(dir.x, dir.z); }
+        seen.set(k, { F, o: p, dir: v });
+      }
+      return seen.get(k);
+    };
+  }
 
   setTool(id) {
     this.cancel();
@@ -115,8 +132,9 @@ export class ToolController {
     const hits = this.ray.intersectObjects(this.app.decor.pickables(), true);
     for (const h of hits) {
       let o = h.object;
+      if (!o.visible || (o.geometry.attributes.aOut && seenThrough(h, this.app.camera))) continue; // a roof that is off, a wall you look through
       while (o && !o.userData.propId) o = o.parent;
-      if (o) return { id: o.userData.propId, dist: h.distance, point: h.point.clone().divideScalar(IN) };
+      if (o) return { id: o.userData.propId, dist: h.distance, point: h.point.clone().divideScalar(IN), up: h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld).y : 0 };
     }
     // small pieces are mostly gaps between legs: anywhere inside their outline counts
     let best = null;
@@ -131,7 +149,7 @@ export class ToolController {
   }
   /** Floor surface (deck tops or ground) under the cursor, inches. */
   surface() {
-    const objs = [...this.app.builder.pickables(), this.app.world.ground];
+    const objs = [...this.app.builder.pickables(), ...this.app.decor.floors(), this.app.world.ground];
     const hits = this.hits(objs);
     for (const h of hits) {
       if (!h.face) continue;
@@ -213,7 +231,7 @@ export class ToolController {
       const glass = s && s.ref.kind === 'panel' && (this.d.panels.get(s.ref.key) || {}).type === 'window';
       if (pp && (!s || glass || pp.dist <= s.dist)) {
         const q = this.d.props.find((r) => r.id === pp.id); // string lights stay put
-        if (q && q.type === 'trailer' && !(this.selected && this.selected.id === q.id)) return null; // it fills the view: click it first, then drag
+        if (q && isSite(q) && (isFixed(q) || !(this.selected && this.selected.id === q.id))) return null; // it fills the view: click it first, then drag
         return q ? { kind: 'prop', id: pp.id, point: pp.point } : null;
       }
       if (!s) return null;
@@ -270,7 +288,7 @@ export class ToolController {
       const p = this.carryAt();
       this.hover = p ? { point: p } : null;
       this.checkFire(this.carry.type, p);
-      if (this.ghost) { this.ghost.visible = !!p; if (p) { this.ghost.position.copy(p); this.ghost.rotation.y = this.ghostRot; } }
+      if (this.ghost) { this.ghost.visible = !!p; if (p) { this.ghost.position.copy(p); this.ghost.rotation.y = this.carry.type === 'mat' ? p.turn : this.ghostRot; } }
     }
   }
   endGrab() {
@@ -305,7 +323,7 @@ export class ToolController {
     const floorUnder = (p) => {
       this._down = this._down || new THREE.Raycaster();
       this._down.set(V(p.x, p.y + 8, p.z).multiplyScalar(IN), V(0, -1, 0));
-      const h = this._down.intersectObjects([...this.app.builder.pickables(), this.app.world.ground], false)[0];
+      const h = this._down.intersectObjects([...this.app.builder.pickables(), ...this.app.decor.floors(), this.app.world.ground], false)[0];
       return h ? Math.max(0, h.point.y / IN) : null;
     };
     const base = this.carryFloor ?? this.carry.y;
@@ -317,14 +335,12 @@ export class ToolController {
       y = floorUnder(p);
       this.carryFloor = p.y = y !== null && Math.abs(y - p.y) < 8 ? y : p.y;
     }
-    const snap = this.snapStep(), { x0, z0 } = this.snapOrigin(p);
-    p.x = x0 + Math.round((p.x - x0) / snap) * snap; p.z = z0 + Math.round((p.z - z0) / snap) * snap;
-    return p;
+    return this.snapTo(p, this.snapStep());
   }
   dropCarry() {
     let p = this.hover && this.hover.point;
     if (p && this.tooClose) { this.refuseFire(this.carry.type); p = null; } // it goes back where it was
-    if (p) Object.assign(this.carry, { x: p.x, y: p.y, z: p.z, rot: this.ghostRot });
+    if (p) Object.assign(this.carry, { x: p.x, y: p.y, z: p.z, rot: this.carry.type === 'mat' ? p.turn : this.ghostRot });
     this.d.props.push(this.carry);
     const type = this.carry.type;
     this.carry = null; this.grip = null; this.carryFloor = undefined;
@@ -352,10 +368,11 @@ export class ToolController {
     if (this.moving && (k === 'enter' || k.startsWith('arrow'))) {
       if (k === 'enter') { this.mouse.moved = 0; this.up_move(); return true; }
       const n = e.shiftKey ? 1 : 12, [x, z] = this.moving.at, dx = k === 'arrowleft' ? -n : k === 'arrowright' ? n : 0, dz = k === 'arrowup' ? -n : k === 'arrowdown' ? n : 0;
-      this.moving.hold = null;
+      this.moving.nudged = true;
       this.slideTo(x + dx, z + dz, true);
       return true;
     }
+    if (this.moving && k === 'r') { this.turnMove(e.shiftKey ? -3 : 3); return true; }
     if (this.tool === 'look' && this.selected) {
       const id = k === 'delete' || k === 'backspace' || k === 'x' ? 'remove' : k === 'r' ? 'rotate' : k === 'arrowup' ? 'raise' : k === 'arrowdown' ? 'lower' : null;
       const a = id && actionsFor(this.app, this.selected).find((q) => q.id === id);
@@ -363,13 +380,13 @@ export class ToolController {
     }
     if (k === 'r' && this.carry) { this.spinCarry(((e.shiftKey ? -1 : 1) * Math.PI) / 4); return true; }
     if (k === 'r' && (this.tool === 'furnish' || this.tool === 'lights' || this.carry)) {
-      this.ghostRot += (e.shiftKey ? -1 : 1) * Math.PI / (this.itemType() === 'trailer' ? 2 : 8);
+      this.ghostRot += (e.shiftKey ? -1 : 1) * Math.PI / (this.itemType() === 'trailer' ? 12 : 8);
       this.app.audio.play('click', { volume: 0.4 });
       return true;
     }
     if ((k === 'delete' || k === 'backspace' || k === 'x') && (this.tool === 'furnish' || this.tool === 'lights' || this.tool === 'look')) {
       const pp = this.pickProp();
-      if (pp) { this.removeProp(pp.id); return true; }
+      if (pp && !isSite(this.d.props.find((q) => q.id === pp.id) || {})) { this.removeProp(pp.id); return true; } // trailers have to be clicked first
     }
     if ((k === 'delete' || k === 'backspace' || k === 'x') && this.tool === 'fabric' && this.hover && this.hover.sp && this.d.cloths.has(this.hover.sp.key)) {
       this.d.checkpoint();
@@ -387,7 +404,7 @@ export class ToolController {
   /** Everyday heights, measured from the finished floor of this rack. */
   floorOf(cell) {
     const lv = cell.levels[0];
-    return lv && lv.deck && lv.hole <= 6 ? levelTop(lv.hole) + PLY_T : 0;
+    return lv && lv.deck && (lv.hole <= 6 || lv.raised) ? levelTop(lv.hole) + PLY_T : 0;
   }
   heightPresets(cell) {
     const floor = this.floorOf(cell);
@@ -467,6 +484,7 @@ export class ToolController {
     return true;
   }
   wheel(e) {
+    if (this.moving) { const n = this.notch(e); if (n) this.turnMove(n); return true; }
     if (this.tool === 'look' && !this.drag && !this.carry && this.lifting()) { this.wheelLift(e); return true; }
     const P = this.press;
     if (this.mouse.down && P && P.mode === 'click' && P.grab && P.grab.kind === 'prop') { P.mode = 'grab'; this.startGrab(P.grab); } // held but not moved yet
@@ -477,7 +495,7 @@ export class ToolController {
       return true;
     }
     if (e.shiftKey && (this.tool === 'furnish' || this.tool === 'lights')) {
-      this.ghostRot += (e.deltaY > 0 ? 1 : -1) * Math.PI / (this.itemType() === 'trailer' ? 2 : 16);
+      this.ghostRot += (e.deltaY > 0 ? 1 : -1) * Math.PI / (this.itemType() === 'trailer' ? 12 : 16);
       return true;
     }
     if (this.drag && this.drag.kind === 'beam') {
@@ -494,8 +512,8 @@ export class ToolController {
   frame_create(o) { this.app.ui.tag(null); this.app.creator.frame(o); }
 
   // ------------------------------------------------------------------ MOVE (a whole building)
-  /** Pick a building up. It follows the mouse from where it stands, so nothing jumps; a click sets it down. */
-  startMove(cells) {
+  /** Pick a building up. It glides over until its middle is under the mouse, and follows; a click sets it down. */
+  startMove(cells, now = false) {
     const app = this.app, d = this.d;
     app.selectTool('move', true);
     const mine = new Set(cells), has = (i, j) => mine.has(d.getCell(i, j)), face = (key) => { const [axis, a, b] = key.split('|'); return d.faceCells(axis, +a, +b).some((c) => c && mine.has(c)); };
@@ -504,38 +522,66 @@ export class ToolController {
     for (const [id, it] of app.decor.items) if (ids.has(id)) parts.push(it.group);
     for (const [key, it] of app.cloth.items) { const [kind, a, j] = key.split('|'); if (has(+a, +j) || ('wg'.includes(kind) && has(+a - 1, +j))) parts.push(it.group); }
     for (const [key, it] of app.mural.items) if (face(key)) parts.push(it.mesh);
-    this.moving = { cells, mine, things, own: new Set(things.props), box: boxOf(d, cells), at: [0, 0], raw: [0, 0], why: null, parts: parts.map((o) => ({ o, x: o.position.x, z: o.position.z })) };
+    this.moving = { cells, mine, things, own: new Set(things.props), rect: boxOf(d, cells), mid: middleOf(boxOf(d, cells)), at: [0, 0], raw: [0, 0], n: 0, off: [0, 0], turn: 0, steps: 0, lean: 0, show: [0, 0, 0], why: null, parts: parts.map((o) => ({ o, p: o.position.clone(), q: o.quaternion.clone() })) };
     app.audio.play('pop', { volume: 0.35, rate: 0.7 });
     app.ui.renderBar();
+    if (now) this.move_move();
   }
   move_move() {
-    const M = this.moving, g = this.ground(), cam = this.app.camera;
+    const M = this.moving, g = this.ground();
     if (!M || !g || Math.hypot(g.x, g.z) > 6000) return;
-    // take hold again whenever the view has changed, or the building would leap to the mouse
-    const view = [...cam.position.toArray(), ...cam.quaternion.toArray()].map((v) => v.toFixed(4)).join();
-    if (!M.hold || view !== M.view) { M.view = view; M.hold = [M.raw[0] - g.x, M.raw[1] - g.z]; return; }
-    this.slideTo(g.x + M.hold[0], g.z + M.hold[1]);
+    const x = g.x - M.mid.x, z = g.z - M.mid.z;
+    if (M.nudged) { M.nudged = false; M.off = [M.raw[0] - x, M.raw[1] - z]; return; } // placed with the arrow keys: go on from there
+    this.slideTo(x + M.off[0], z + M.off[1]);
   }
   slideTo(x, z, exact = false) {
-    const M = this.moving, b = M.box, lim = 3000;
-    x = Math.max(-lim - b.x0, Math.min(lim - b.x1, x)); z = Math.max(-lim - b.z0, Math.min(lim - b.z1, z));
-    M.raw = [x, z];
-    const at = (dx, dz) => ({ x0: b.x0 + dx, x1: b.x1 + dx, z0: b.z0 + dz, z1: b.z1 + dz }), [ax, az] = lineUp(this.d, at(x, z), M.mine, this.app.keys.shift ? 1 : 12);
-    const dx = exact ? x : Math.abs(x) < 6 ? 0 : x + ax, dz = exact ? z : Math.abs(z) < 6 ? 0 : z + az;
-    if (dx === M.at[0] && dz === M.at[1]) return;
-    M.at = [dx, dz]; M.rect = at(dx, dz);
-    M.why = dx || dz ? this.moveBlocked(M, dx, dz) : null;
-    for (const p of M.parts) { p.o.position.x = p.x + dx; p.o.position.z = p.z + dz; }
+    const M = this.moving, lim = this.d.site ? 4200 : 3000, hold = (v, c) => Math.max(-lim - c, Math.min(lim - c, v));
+    x = hold(x, M.mid.x); z = hold(z, M.mid.z);
+    M.raw = [x, z]; M.led = true;
+    if (!exact) { // beside a trailer or a building that stands at an odd angle: turn square to it
+      const plain = Math.round(M.n - (M.lean || 0)), n = (plain + 24) % 24;
+      M.lean = this.app.keys.shift ? 0 : dockTurn(this.d, movedRect(this.d, M.cells, x, z, n)) / TURN;
+      M.n = n + M.lean; M.turn = M.steps + M.lean;
+    }
+    const dock = !exact && !this.app.keys.shift && dockShift(this.d, movedRect(this.d, M.cells, x, z, M.n));
+    if (dock) { this.standAt(x + dock[0], z + dock[1], M.n); return; }
+    const [ax, az] = lineUp(this.d, movedRect(this.d, M.cells, x, z, M.n), M.mine, this.app.keys.shift ? 1 : 12), home = (v) => !M.n && Math.abs(v) < 6;
+    this.standAt(exact ? x : home(x) ? 0 : x + ax, exact ? z : home(z) ? 0 : z + az, M.n);
+  }
+  /** Scroll: 15° a notch, around its middle. */
+  turnMove(n) {
+    const M = this.moving;
+    M.steps += n; M.turn = M.steps + (M.lean || 0);
+    this.standAt(M.at[0], M.at[1], (((M.n + n) % 24) + 24) % 24);
+    if (M.led && !M.nudged) this.slideTo(...M.raw);
+    this.app.audio.play('click', { volume: 0.3 });
+  }
+  standAt(dx, dz, n) {
+    const M = this.moving;
+    if (dx === M.at[0] && dz === M.at[1] && n === M.stood) return;
+    M.stood = n;
+    M.at = [dx, dz]; M.n = n; M.rect = movedRect(this.d, M.cells, dx, dz, n);
+    M.why = dx || dz || n ? this.moveBlocked(M, dx, dz) : null;
+    this.app.audio.play('hover', { volume: 0.16, pitch: 0.1, throttle: 0.06 });
+  }
+  /** What is seen eases towards where the building will stand. */
+  glide() {
+    const M = this.moving, to = [...M.at, M.turn], now = performance.now(), k = 1 - Math.exp(-Math.min(0.1, (now - (M.t || now - 16)) / 1000) * 13);
+    M.t = now;
+    if (to.every((v, i) => v === M.show[i])) return;
+    const near = Math.hypot(to[0] - M.show[0], to[1] - M.show[1]) < 0.15 && Math.abs(to[2] - M.show[2]) < 0.01;
+    M.show = near ? to : M.show.map((v, i) => v + (to[i] - v) * k);
+    const [dx, dz, n] = M.show, f = turnedBy(M.mid.x, M.mid.z, n * TURN), spin = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), n * TURN);
+    for (const { o, p, q } of M.parts) { const [x, z] = f.out(p.x, p.z); o.position.x = x + dx; o.position.z = z + dz; o.quaternion.copy(q).premultiply(spin); }
     this.app.decor.collectEmitters();
-    this.app.audio.play('hover', { volume: 0.16, pitch: 0.1 });
   }
   moveBlocked(M, dx, dz) {
-    const d = this.d, r = M.rect, why = clearFor(d, r, M.mine, M.own);
+    const d = this.d, r = M.rect, why = clearFor(d, r, M.mine, M.own, { dock: true });
     if (why) return why;
-    if (d.props.some((p) => p.y < 1 && p.type !== 'trailer' && !M.own.has(p) && p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1)) return 'something stands on the ground here';
+    if (d.props.some((p) => p.y < 1 && !isSite(p) && !M.own.has(p) && within(r, p.x, p.z))) return 'something stands on the ground here';
     // the fire out front comes along, and needs its own room
     const rest = { cells: new Map([...d.cells].filter(([, c]) => !M.mine.has(c))), props: d.props, plots: d.plots, layout: d.layout, span: d.span, depth: d.depth };
-    if (M.things.props.some((p) => p.type === 'firepit' && !fireOk(rest, p.x + dx, p.z + dz, p.y))) return 'its fire pit would be too close to something';
+    if (M.things.props.some((p) => p.type === 'firepit' && !fireOk(rest, ...carrier(M.mid, M.n, dx, dz)(p.x, p.z), p.y))) return 'its fire pit would be too close to something';
     return null;
   }
   up_move() {
@@ -548,33 +594,66 @@ export class ToolController {
   dropMove(keep) {
     const M = this.moving, app = this.app, [dx, dz] = M.at;
     this.moving = null;
-    for (const p of M.parts) { p.o.position.x = p.x; p.o.position.z = p.z; }
-    const moved = keep && (dx || dz);
-    if (moved) { this.d.checkpoint(); moveBuilding(this.d, M.cells, dx, dz); }
+    for (const { o, p, q } of M.parts) { o.position.x = p.x; o.position.z = p.z; o.quaternion.copy(q); }
+    const moved = keep && (dx || dz || M.n);
+    if (moved) { this.d.checkpoint(); moveBuilding(this.d, M.cells, dx, dz, M.n); }
     app.builder.noPop = true; app.builder.rebuild(); app.builder.noPop = false;
     if (!moved) { app.decor.collectEmitters(); return; }
     app.cloth.rebuild(true);
     app.edited('bays', { noCheckpoint: true, noPop: true });
-    const b = M.rect;
-    for (const [x, z] of [[b.x0, b.z0], [b.x1, b.z0], [b.x0, b.z1], [b.x1, b.z1]]) app.decor.puff(V(x * IN, 0.1, z * IN), 7, '#c98a62', 1.8);
+    for (const [x, z] of cornersOf(M.rect)) app.decor.puff(V(x * IN, 0.1, z * IN), 7, '#c98a62', 1.8);
     app.audio.play('wood', { volume: 0.6, rate: 0.7 });
+    if (trailers(this.d).some((p) => dockState(this.d, p).steps.some((h) => h > 0 && h < 20))) app.toast('Connected at the Mesa’s door. Click the floor and pick Floor height to raise it level');
+  }
+  /** Bring the whole floor of a building to another height. */
+  setFloor(cell, hole) {
+    const d = this.d, app = this.app, cells = buildingAt(d, cell.i, cell.j);
+    d.checkpoint();
+    const inside = contentsOf(d, cells), why = raiseFloor(d, cells, hole, inside);
+    if (why) { d.load(d.undoStack.pop(), true); this.selected = null; app.edited('beam', { noCheckpoint: true, noPop: true }); app.toast(`Can’t set the floor there: ${why}`); app.audio.play('error', { volume: 0.4 }); return; }
+    this.selected = null;
+    app.edited('beam', { noCheckpoint: true, noPop: true });
+    app.audio.play('wood', { volume: 0.6, rate: 0.8 });
+    if (inside.doors) app.toast('Doors that would hit the raised floor were changed to open doorways or walls');
+    app.ui.renderBar();
   }
   frame_move(o) {
     const M = this.moving;
     if (!M) { this.app.ui.tag(null); return; }
-    const r = M.rect || M.box, c = M.why ? '#ff7a6b' : '#8fe3a8';
-    o.box(V(r.x0 - 3, 0, r.z0 - 3), V(r.x1 + 3, 2, r.z1 + 3), c, 0.3);
+    this.glide();
+    const r = M.rect, c = M.why ? '#ff7a6b' : '#8fe3a8';
+    o.at(r.f).box(V(r.x0 - 3, 0, r.z0 - 3), V(r.x1 + 3, 2, r.z1 + 3), c, 0.3);
+    o.at();
     // how far to the nearest neighbour on each axis, where they face each other
     let near = null;
-    for (const q of [...trailers(this.d).map(trailerRect), ...listBuildings(this.d).filter((b) => !M.mine.has(b[0])).map((b) => boxOf(this.d, b))]) {
+    for (const q of [...parked(this.d).filter((p) => Math.hypot(p.x - (r.x0 + r.x1) / 2, p.z - (r.z0 + r.z1) / 2) < 1400).flatMap(trailerParts), ...listBuildings(this.d).filter((b) => !M.mine.has(b[0])).map((b) => boxOf(this.d, b))]) {
+      if (r.f.a || (q.f && q.f.a)) { // at an angle: the shortest way across
+        const s = shortest(r, q);
+        if (!M.why && s.far > 0.5 && !(near && s.far >= near.far)) near = { far: s.far, a: V(s.a[0], 0, s.a[1]), b: V(s.b[0], 0, s.b[1]) };
+        continue;
+      }
       const gx = Math.max(q.x0 - r.x1, r.x0 - q.x1), gz = Math.max(q.z0 - r.z1, r.z0 - q.z1), far = Math.max(gx, gz);
       if (far <= 0 || (gx > 0 && gz > 0) || (near && far >= near.far)) continue;
       const mx = (Math.max(q.x0, r.x0) + Math.min(q.x1, r.x1)) / 2, mz = (Math.max(q.z0, r.z0) + Math.min(q.z1, r.z1)) / 2;
       near = { far, a: gx > gz ? V(Math.min(q.x1, r.x1), 0, mz) : V(mx, 0, Math.min(q.z1, r.z1)), b: gx > gz ? V(Math.max(q.x0, r.x0), 0, mz) : V(mx, 0, Math.max(q.z0, r.z0)) };
     }
     if (near) o.dim(near.a, near.b, ftIn(near.far), V(0, 0, 0));
-    const how = M.at[0] || M.at[1] ? `moved ${ftIn(Math.hypot(...M.at))}` : 'move the mouse to slide it';
+    const how = [M.at[0] || M.at[1] ? `moved ${ftIn(Math.hypot(...M.at))}` : '', M.n ? `turned ${Math.round((M.n > 12 ? M.n - 24 : M.n) * 15)}°` : '', !M.n && !M.at[0] && !M.at[1] ? 'scroll to turn it' : ''].filter(Boolean).join(' · ');
     this.app.ui.tag(`${M.why ? 'Can’t stand here' : 'Click to set it down'}<div class="sub-l">${M.why || how}</div>`, this.mouse);
+  }
+
+  // ------------------------------------------------------------------ EXTEND
+  extend(section) {
+    const app = this.app, d = this.d;
+    d.checkpoint();
+    const why = extendBuilding(d, section);
+    if (why) { d.load(d.undoStack.pop(), true); this.selected = null; app.edited('bays', { noCheckpoint: true, noPop: true }); app.toast(`Can’t extend here: ${why}`); app.audio.play('error', { volume: 0.4 }); return; }
+    this.selected = null;
+    app.edited('bays', { noCheckpoint: true });
+    section.cells.slice(0, 8).forEach(([i, j]) => app.decor.puff(this.midOf(i, j, 2).multiplyScalar(IN), 6, '#c98a62', 1.4));
+    app.audio.play('pop', { volume: 0.5, rate: 0.8 }); app.audio.play('wood', { volume: 0.5, delay: 0.3 });
+    app.toast(`Added ${section.size}`);
+    app.ui.renderBar();
   }
 
   // ------------------------------------------------------------------ LOOK
@@ -645,8 +724,8 @@ export class ToolController {
   onRim(L, p, n) {
     if (Math.abs(n.y) < 0.5) return true; // the edge of the plywood itself
     if (levelTop(L.lv.hole) - levelTop(L.cell.levels[0].hole) < 66) return false; // shelves and desks: things go on top
-    const r = this.levelRect(L);
-    return Math.min(p.x - r.x0, r.x1 - p.x, p.z - r.z0, r.z1 - p.z) < 8;
+    const r = this.levelRect(L), [x, z] = frameOf(this.d, L.cell.i).back(p.x, p.z);
+    return Math.min(x - r.x0, r.x1 - x, z - r.z0, r.z1 - z) < 8;
   }
   sameLevel(a, b) { return a.lv === b.lv || this.d.levelGroup(a.cell, a.lv).some((g) => g.lv === b.lv); }
   /** Is a height being adjusted, and is that level still there and selected? */
@@ -671,6 +750,7 @@ export class ToolController {
   }
   /** Light up every beam of a level and the box around it, also where something is in front. */
   glow(o, { cell, lv }, strong) {
+    o.at(frameOf(this.d, cell.i));
     const top = levelTop(lv.hole), r = this.levelRect({ cell, lv }), c = '#ff9a4a';
     for (const g of this.d.levelGroup(cell, lv)) for (const [on, z] of [[g.lv.front, frontZ(this.d, g.cell.j)], [g.lv.back, backZ(this.d, g.cell.j)]]) if (on) o.box(V(r.x0 + 1.5, top - BEAM_H, z - 1.2), V(r.x1 - 1.5, top + 0.2, z + 1.2), c, strong ? 0.85 : 0.7, true);
     o.box(V(r.x0 - 1.5, top - BEAM_H - 0.5, r.z0 - 1.5), V(r.x1 + 1.5, top + PLY_T + 0.5, r.z1 + 1.5), c, 0.12, true);
@@ -680,9 +760,14 @@ export class ToolController {
 
   frame_look(o) {
     this.app.ui.tag(null);
+    const hot = this.app.wheel.hot(), add = hot && (hot.section ? [hot.section] : (hot.children || []).filter((c) => c.section).map((c) => c.section));
+    if (add) for (const s of add) { // where the new section would stand
+      const r = rectOf(this.d, s), h = Math.max(...[...this.d.cells.values()].filter((c) => bandOf(c.i) === bandOf(s.cells[0][0])).map((c) => c.h));
+      o.at(frameOf(this.d, s.cells[0][0])).box(V(r.x0, 0, r.z0), V(r.x1, h, r.z1), COL.add, hot.section ? 0.25 : 0.1);
+    }
     const lift = this.lifting(), over = !this.mouse.down && !this.app.wheel.isOpen && this.over;
     if (over && this.d.getCell(over.cell.i, over.cell.j) === over.cell && over.cell.levels.includes(over.lv) && !(lift && this.sameLevel(over, lift))) {
-      this.glow(o, over);
+      if (!add) this.glow(o, over);
       if (!lift) this.app.ui.tag('Click to change its height', this.mouse);
     }
     if (lift) {
@@ -702,7 +787,7 @@ export class ToolController {
       this.outlined = obj;
       return;
     }
-    o.box(b.min.clone().subScalar(0.2), b.max.clone().addScalar(0.2), '#ffb27a', 0.12);
+    o.at(b.f).box(b.min.clone().subScalar(0.2), b.max.clone().addScalar(0.2), '#ffb27a', 0.12);
     if (L && !this.d.isFloor(L.cell, L.lv)) this.heightLine(o, L.cell, L.lv);
   }
   /** Keep a level selected although its id changes with the hole it sits in. */
@@ -724,18 +809,18 @@ export class ToolController {
     this.selectLevel(cell, lv, kind);
   }
   /** Scroll while holding an item: 15° a notch (Shift: 5°), around the spot it is held by. */
-  turnCarry(e) {
+  turnCarry(e) { const n = this.notch(e); if (n) this.spinCarry((n * Math.PI) / (e.shiftKey ? 36 : 12)); }
+  /** One notch of the wheel: 1, -1, or 0 while it is still on its way. */
+  notch(e) {
     const by = e.deltaY || e.deltaX, now = performance.now(); // Shift turns a wheel sideways
     if (now - (this._turnAt || 0) > 250) this._turnSum = 0;
     this._turnAt = now;
     this._turnSum += e.deltaMode ? by * 34 : by;
     const n = Math.trunc(this._turnSum / 60) ? Math.sign(this._turnSum) : 0; // trackpads send many small steps
-    if (!n) return;
-    this._turnSum = 0;
-    this.spinCarry((n * Math.PI) / (e.shiftKey ? 36 : 12));
+    if (n) this._turnSum = 0;
+    return n;
   }
   spinCarry(a) {
-    if (this.carry && this.carry.type === 'trailer') a = Math.sign(a) * Math.PI / 2;
     this.ghostRot += a;
     if (this.grip) { const { dx, dz } = this.grip, c = Math.cos(a), s = Math.sin(a); this.grip.dx = dx * c + dz * s; this.grip.dz = dz * c - dx * s; }
     this.moveGrab();
@@ -745,8 +830,9 @@ export class ToolController {
     const p = this.d.props.find((q) => q.id === id);
     if (!p) return;
     this.d.checkpoint();
-    p.rot += (steps * Math.PI) / (p.type === 'trailer' ? 2 : 4);
-    if (p.type === 'trailer' && !trailerOk(this.d, p)) { this.d.undoStack.pop(); p.rot -= (steps * Math.PI) / 2; this.refuseFire('trailer'); return; }
+    const by = (steps * Math.PI) / (isSite(p) ? 12 : 4);
+    p.rot += by;
+    if (isSite(p) && !trailerOk(this.d, p)) { this.d.undoStack.pop(); p.rot -= by; this.refuseFire(p.type); return; }
     this.app.edited('prop', { noCheckpoint: true });
     this.app.audio.play('click', { volume: 0.4 });
   }
@@ -786,9 +872,9 @@ export class ToolController {
     if (t && !(this.selected && this.selected.id === t.id)) this.app.audio.play('select', { volume: 0.3 });
     this.selected = t; this.spot = t && this.spotFor(t);
     if (!t) { const was = this.app.focused; this.app.releaseFocus(); if (was) return; } // the first click away from a close-up only zooms back out
-    const g = !t && this.ground(), spot = again && (t ? this.spot : g && Math.hypot(g.x, g.z) < 3000 ? { kind: 'ground', x: g.x, y: 0, z: g.z } : null);
+    const g = !t && this.ground(), spot = again && (t ? this.spot : g && Math.hypot(g.x, g.z) < (this.d.site ? 4200 : 3000) ? { kind: 'ground', x: g.x, y: 0, z: g.z } : null);
     if (!t && !spot) return;
-    if (spot) { this.app.ui.renderBar(); this.app.wheel.open(this.mouse.x, this.mouse.y, surfaceWheel(this.app, spot), true); return; }
+    if (spot) { this.app.ui.renderBar(); const home = buildingOf(this.app, t), hub = home && { id: 'move', label: 'Move', icon: 'move', run: () => this.startMove(home.cells, true) }; this.app.wheel.open(this.mouse.x, this.mouse.y, { ...surfaceWheel(this.app, spot), hub }, true); return; }
     const s = this.pickStructure();
     if (t && t.type === 'prop') return;
     if (t && t.type === 'cloth') return;
@@ -801,8 +887,12 @@ export class ToolController {
 
   /** What was clicked: a floor, the top of a ceiling, a shelf, or the steel of a rack. Null where nothing goes. */
   spotFor(t) {
+    if (t.type === 'prop') { // the floor of a building that stands on the site
+      const pp = this.pickProp(), it = this.app.decor.items.get(t.id);
+      return pp && pp.id === t.id && it && it.kind === 'prop' && (KINDS[it.obj.type] || {}).inside && pp.up > 0.6 && pp.point.y < 40 ? { kind: 'stage', thing: t, x: pp.point.x, y: pp.point.y, z: pp.point.z } : null;
+    }
     if (t.type !== 'element') return null;
-    if (['post', 'frame', 'beam'].includes(t.kind)) { const h = this.pickStructure(); return h && { kind: 'rack', x: h.point.x, y: h.point.y, z: h.point.z }; }
+    if (['post', 'frame', 'beam'].includes(t.kind)) { const h = this.pickStructure(); return h && { kind: 'rack', thing: t, x: h.point.x, y: h.point.y, z: h.point.z }; }
     if (t.kind === 'panel') { // a wall: what stands against it goes on the side that was clicked
       const h = this.pickStructure(), p = h && h.ref.kind === 'panel' && this.d.panels.get(h.ref.key);
       if (!p) return null;
@@ -832,12 +922,12 @@ export class ToolController {
     const d = this.d, S = this.app.settings, { cell } = spot;
     if (id === 'string') { // the click was its first end
       this.sub.lights = 'string'; this.app.selectTool('lights');
-      this.stringStart = V(spot.x, spot.kind === 'floor' || spot.kind === 'ground' ? spot.y + 84 : spot.y, spot.z);
+      this.stringStart = V(spot.x, ['floor', 'ground', 'stage'].includes(spot.kind) ? spot.y + (spot.kind === 'stage' ? 66 : 84) : spot.y, spot.z);
       return;
     }
     if (id === 'shelf') { this.sub.beams = 'shelf'; this.app.selectTool('beams'); return; }
     if (id === 'wrap' || id === 'curtain' || id === 'canopy') { // the nearest free place on this rack
-      const off = (v, a, z) => Math.max(a - v, 0, v - z), dist = (sp) => { const b = clothBox(sp); return Math.hypot(off(spot.x, b.min[0], b.max[0]), off(spot.y, b.min[1], b.max[1]), off(spot.z, b.min[2], b.max[2])); };
+      const off = (v, a, z) => Math.max(a - v, 0, v - z), dist = (sp) => { const b = clothBox(sp), [x, z] = this.clothFrame(sp).back(spot.x, spot.z); return Math.hypot(off(x, b.min[0], b.max[0]), off(spot.y, b.min[1], b.max[1]), off(z, b.min[2], b.max[2])); };
       const near = clothSpots(d, id).map((sp) => [dist(sp), sp.key]).filter(([far, k]) => far < 60 && !d.cloths.has(k)).sort((a, b) => a[0] - b[0])[0];
       if (!near) { this.app.toast('There is already fabric here'); return; }
       const key = near[1];
@@ -848,30 +938,35 @@ export class ToolController {
       this.selected = { type: 'cloth', id: key };
       return;
     }
+    // everything from here on is worked out on the building's own ground, and turned with it at the end
+    const F = cell ? frameOf(d, cell.i) : STRAIGHT, home0 = this.snapOrigin(spot), own = (x, z) => { const [a, b] = F.back(x, z); return { x: a, z: b }; };
+    spot = { ...spot, ...own(spot.x, spot.z) };
+    if (spot.n) { const [x, z] = F.undir(spot.n.x, spot.n.z); spot.n = { x, y: spot.n.y, z }; }
     if (spot.kind === 'wall') { // stand it on the floor with its back to the wall
       const { n } = spot, deep = PROP_TYPES[id].d / 2 + 3;
       spot = { kind: 'floor', cell, y: spot.floor, x: spot.x + n.x * deep, z: spot.z + n.z * deep, rot: Math.round(Math.atan2(n.x, n.z) / (Math.PI / 2)) * (Math.PI / 2) };
     }
-    const type = id === 'pump' ? 'jug' : id, cam = this.app.camera.position, quarter = Math.PI / 2;
-    const rot = spot.rot !== undefined ? spot.rot : Math.round(Math.atan2(cam.x / IN - spot.x, cam.z / IN - spot.z) / quarter) * quarter;
+    const type = id === 'pump' ? 'jug' : id, cam = own(this.app.camera.position.x / IN, this.app.camera.position.z / IN), quarter = Math.PI / 2;
+    const rot = spot.rot !== undefined ? spot.rot : Math.round(Math.atan2(cam.x - spot.x, cam.z - spot.z) / quarter) * quarter;
     const variant = type === 'jug' ? (id === 'pump' ? 1 : 0) : { stairs: S.stairRise, chair: S.chairStyle, couch: S.couchShape, rug: S.rugStyle }[type] || 0;
     const size = (t, r) => { const k = PROP_TYPES[t], turned = Math.abs(Math.sin(r)) > 0.7; return [(turned ? k.d : k.w) / 2, (turned ? k.w : k.d) / 2]; };
     const [hx, hz] = size(type, rot);
-    const cells = spot.kind === 'ground' ? null : spot.kind === 'shelf' ? [cell] : (spot.kind === 'floor' && isTea(d) && roomAt(d, cell.i, cell.j)) || buildingAt(d, cell.i, cell.j), b = cells ? boxOf(d, cells) : { x0: -1e5, x1: 1e5, z0: -1e5, z1: 1e5 }, pad = 4;
+    const cells = spot.kind === 'ground' || spot.kind === 'stage' ? null : spot.kind === 'shelf' ? [cell] : (spot.kind === 'floor' && isTea(d) && roomAt(d, cell.i, cell.j)) || buildingAt(d, cell.i, cell.j), b = cells ? boxOf(d, cells) : { x0: -1e5, x1: 1e5, z0: -1e5, z1: 1e5 }, pad = 4;
     const hold = (v, lo, hi) => (lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
-    const snap = S.snap || 0.5, { x0, z0 } = this.snapOrigin(spot);
+    const snap = S.snap || 0.5, { x0, z0 } = home0;
     const fix = (x, z) => type === 'mat'
       ? { x: x0 + (Math.floor((x - x0) / MAT_SIZE) + 0.5) * MAT_SIZE, z: z0 + (Math.floor((z - z0) / MAT_SIZE) + 0.5) * MAT_SIZE }
       : { x: hold(x0 + Math.round((x - x0) / snap) * snap, b.x0 + pad + hx, b.x1 - pad - hx), z: hold(z0 + Math.round((z - z0) / snap) * snap, b.z0 + pad + hz, b.z1 - pad - hz) };
     const flat = (t) => t === 'rug' || t === 'mat';
-    const free = (p) => flat(type) || !d.props.some((q) => { if (flat(q.type) || !PROP_TYPES[q.type] || Math.abs(q.y - spot.y) > 6) return false; const [qx, qz] = size(q.type, q.rot || 0); return Math.abs(q.x - p.x) < hx + qx && Math.abs(q.z - p.z) < hz + qz; });
+    const free = (p) => flat(type) || !d.props.some((q) => { if (flat(q.type) || !PROP_TYPES[q.type] || Math.abs(q.y - spot.y) > 6) return false; const [qx, qz] = size(q.type, (q.rot || 0) - F.a), at = own(q.x, q.z); return Math.abs(at.x - p.x) < hx + qx && Math.abs(at.z - p.z) < hz + qz; });
     const home = fix(spot.x, spot.z);
     let at = home;
     for (let r = 6; !free(at) && r <= 60; r += 6) for (let a = 0; a < 16; a++) { const p = fix(spot.x + Math.cos(a * Math.PI / 8) * r, spot.z + Math.sin(a * Math.PI / 8) * r); if (free(p)) { at = p; break; } }
     if (!free(at)) at = home; // a full room: right where the click was
+    { const [x, z] = F.out(at.x, at.z); at = { x, z }; }
     if (type === 'trailer') { at = trailerSpot(d, spot.x, spot.z, rot); if (!at) { this.refuseFire(type); return; } }
     if (type === 'firepit' && !fireOk(d, at.x, at.z, spot.y)) { this.refuseFire(); return; }
-    const item = { id: newId(), type, x: at.x, y: spot.y, z: at.z, rot, color: S.fabric, variant };
+    const item = { id: newId(), type, x: at.x, y: spot.y, z: at.z, rot: rot + F.a, color: S.fabric, variant };
     d.checkpoint();
     d.props.push(item);
     this.app.edited('prop', { noCheckpoint: true });
@@ -883,27 +978,44 @@ export class ToolController {
   // ------------------------------------------------------------------ BAYS
   cellAt(p, grid = null) { return p ? bayAt(this.d, p.x, p.z, grid) : null; }
   move_bays() {
-    const c = this.cellAt(this.ground(), this.drag && this.drag.a ? bandOf(this.drag.a.i) : null); // a sweep stays on the grid it began on
+    const p = this.ground(), c = this.cellAt(p, this.drag && this.drag.a ? bandOf(this.drag.a.i) : null); // a sweep stays on the grid it began on
     if (!c) return;
+    c.p = p;
     if (!this.hover || this.hover.i !== c.i || this.hover.j !== c.j) {
       if (this.drag) this.app.audio.play('hover', { volume: 0.25, pitch: 0.15 });
     }
     this.hover = c;
   }
   down_bays() {
-    const c = this.cellAt(this.ground());
-    if (c) this.drag = { kind: 'rect', a: c };
+    const p = this.ground(), c = this.cellAt(p);
+    if (c) { c.p = p; this.drag = { kind: 'rect', a: c }; }
+  }
+  /** What a click or sweep with the rack tool adds. A sweep that stays in one bay is a click. */
+  bayPlan(r) {
+    const list = [], a = this.drag && (r.i1 > r.i0 || r.j1 > r.j0) ? this.drag.a.p : this.hover.p;
+    for (let i = r.i0; i <= r.i1; i++) for (let j = r.j0; j <= r.j1; j++) list.push([i, j]);
+    return groundPlan(this.d, list, a, this.hover.p, this.app.keys.shift && !this.drag ? 1 : 12);
   }
   up_bays() {
     if (!this.drag || !this.hover) return;
     const r = this.rectFrom(this.drag.a, this.hover);
+    const sub = this.currentSub(), plan = sub === 'add' && this.bayPlan(r);
     this.drag = null;
-    const sub = this.currentSub();
     const h = this.app.settings.height;
+    if (plan && plan.spot) {
+      if (plan.why) { this.app.toast(`Can’t build here: ${plan.why}`); this.app.audio.play('error', { volume: 0.4 }); return; }
+      this.d.checkpoint();
+      const stood = standFrame(this.d, plan, h);
+      this.app.edited('bays');
+      stood.slice(0, 10).forEach((c) => this.app.decor.puff(this.midOf(c.i, c.j, 2).multiplyScalar(IN), 6, '#c98a62', 1.4));
+      this.app.audio.play('pop', { volume: 0.5, rate: 0.8 });
+      return;
+    }
     this.d.checkpoint();
     let n = 0;
-    const cells = [];
+    let cells = [];
     for (let i = r.i0; i <= r.i1; i++) for (let j = r.j0; j <= r.j1; j++) cells.push([i, j]);
+    if (plan) cells = plan.cells;
     const center = V((r.i0 + r.i1 + 1) / 2, 0, (r.j0 + r.j1 + 1) / 2);
     cells.sort((a, b) => Math.hypot(a[0] - center.x, a[1] - center.z) - Math.hypot(b[0] - center.x, b[1] - center.z));
     let parked = 0, crowded = 0;
@@ -918,7 +1030,7 @@ export class ToolController {
     if (sub === 'add') n -= dropped;
     if (n <= 0) {
       this.d.undoStack.pop();
-      if (parked) { this.app.toast('The trailer is parked here. Move it first.'); this.app.audio.play('error', { volume: 0.4 }); }
+      if (parked) { this.app.toast('Something is parked here. Move it first.'); this.app.audio.play('error', { volume: 0.4 }); }
       else if (crowded) { this.app.toast('Another building stands here. Move it first.'); this.app.audio.play('error', { volume: 0.4 }); }
       else if (dropped) { this.app.toast('A gap needs a rack on both sides — add the racks first.'); this.app.audio.play('error', { volume: 0.4 }); }
       return;
@@ -928,7 +1040,7 @@ export class ToolController {
     }
     this.app.edited('bays');
     cells.slice(0, 16).forEach(([i, j], k) => {
-      const at = V((lineX(this.d, i) + this.PX / 2) * IN, 0.05, this.midZ(j) * IN);
+      const at = this.midOf(i, j, 2).multiplyScalar(IN);
       setTimeout(() => {
         this.app.decor.puff(at, 6, '#c98a62', 1.4);
         this.app.audio.play(sub === 'remove' ? 'remove' : 'pop', { volume: 0.42, rate: 0.7 + k * 0.03, pitch: 0.04, throttle: 0 });
@@ -944,7 +1056,19 @@ export class ToolController {
     const h = this.app.settings.height;
     if (this.hover) {
       const r = this.drag ? this.rectFrom(this.drag.a, this.hover) : { i0: this.hover.i, i1: this.hover.i, j0: this.hover.j, j1: this.hover.j };
+      const plan = sub === 'add' && this.bayPlan(r);
+      if (plan && plan.spot) { // a frame of its own on open ground
+        const s = plan.spot, col = plan.why ? COL.remove : COL.add;
+        o.at(s.f).box(V(s.x0, 0, s.z0), V(s.x1, h, s.z1), col, 0.16);
+        o.dim(V(s.x0, 0, s.z0), V(s.x1, 0, s.z0), `${plan.w * 12}′`, V(0, 0, -26));
+        o.dim(V(s.x0, 0, s.z0), V(s.x0, 0, s.z1), `${plan.len}′`, V(-26, 0, 0));
+        o.at();
+        this.app.ui.tag(`${plan.why ? 'Can’t build here' : `Add ${plan.w * 12}′ × ${plan.len}′`}<div class="sub-l">${plan.why || `${ftIn(h)} uprights · floor and ceiling`}</div>`, this.mouse);
+        return;
+      }
+      if (plan) for (const [, j] of plan.cells) { r.j0 = Math.min(r.j0, j); r.j1 = Math.max(r.j1, j); } // with the racks and gaps that come along
       const color = sub === 'add' ? COL.add : sub === 'remove' ? COL.remove : COL.edit;
+      o.at(frameOf(this.d, this.hover.i));
       for (let i = r.i0; i <= r.i1; i++) for (let j = r.j0; j <= r.j1; j++) {
         const exists = this.d.hasCell(i, j);
         if (sub === 'add' && exists) continue;
@@ -953,11 +1077,12 @@ export class ToolController {
         o.box(V(lineX(this.d, i), 0, frontZ(this.d, j)), V(lineX(this.d, i + 1), ch, backZ(this.d, j)), color, 0.16);
       }
       const nx = r.i1 - r.i0 + 1, nz = r.j1 - r.j0 + 1;
-      const W = nx * this.PX + POST, x0 = lineX(this.d, r.i0) - POST / 2, z0 = frontZ(this.d, r.j0) - POST / 2, D = backZ(this.d, r.j1) + POST / 2 - z0;
+      const W = nx * this.PX + POST, x0 = lineX(this.d, r.i0) - POST / 2, tea = isTea(this.d), z0 = tea ? rowRange(this.d, r.j0)[0] : frontZ(this.d, r.j0) - POST / 2, D = (tea ? rowRange(this.d, r.j1)[1] : backZ(this.d, r.j1) + POST / 2) - z0;
       o.dim(V(x0, 0, z0), V(x0 + W, 0, z0), ftIn(W), V(0, 0, -26));
       o.dim(V(x0, 0, z0), V(x0, 0, z0 + D), ftIn(D), V(-26, 0, 0));
       if (sub !== 'remove') o.dim(V(x0 + W, 0, z0), V(x0 + W, h, z0), ftIn(h), V(18, 0, -18));
       const verb = sub === 'add' ? 'Add' : sub === 'remove' ? 'Remove' : 'Set height';
+      if (plan && tea) { this.app.ui.tag(`Add ${nx * Math.round(this.d.span / 12)}′ × ${ftIn(D)}<div class="sub-l">${ftIn(h)} uprights · floor and ceiling</div>`, this.mouse); this.overallDims(o); return; }
       const what = nz === 1 && !isRack(this.d, r.j0) ? 'gap' : 'bay';
       this.app.ui.tag(`${verb} ${nx} × ${nz} ${what}${nx * nz > 1 ? 's' : ''}<div class="sub-l">${ftIn(W)} × ${ftIn(D)} · ${ftIn(h)} uprights ${isTea(this.d) ? '' : ` · ${nx * nz} deck sheets/level`}</div>`, this.mouse);
     }
@@ -965,9 +1090,10 @@ export class ToolController {
   }
   overallDims(o) {
     // of the building nearest the cursor
-    const d = this.d, h = this.hover && bayAt(d, lineX(d, this.hover.i) + 1, rowMid(d, this.hover.j)), all = [...d.cells.values()], near = h && all.sort((p, q) => Math.hypot(p.i - h.i, p.j - h.j) - Math.hypot(q.i - h.i, q.j - h.j))[0];
+    const d = this.d, m = this.hover && this.midOf(this.hover.i, this.hover.j), h = m && bayAt(d, m.x, m.z), all = [...d.cells.values()], near = h && all.sort((p, q) => Math.hypot(p.i - h.i, p.j - h.j) - Math.hypot(q.i - h.i, q.j - h.j))[0];
     if (!near) return;
     const cells = buildingAt(d, near.i, near.j), { x0, x1, z0, z1, h: maxH } = boxOf(d, cells), js = cells.map((c) => c.j);
+    o.at(frameOf(d, near.i));
     if (isTea(this.d)) {
       // rack / gap / rack string, outside face to outside face
       for (let j = Math.min(...js); j <= Math.max(...js); j++) {
@@ -992,21 +1118,23 @@ export class ToolController {
   addTarget() {
     const s = this.pickStructure();
     if (s && (s.ref.kind === 'post' || s.ref.kind === 'frame')) {
-      const { ci, j } = s.ref, inward = s.point.x + this.ray.ray.direction.x * 6;
+      const { ci, j } = s.ref, F = frameOf(this.d, ci), inward = F.back(s.point.x, s.point.z)[0] + F.undir(this.ray.ray.direction.x, this.ray.ray.direction.z)[0] * 6;
       const L = this.d.getCell(ci - 1, j), R = this.d.getCell(ci, j); // a shared frame serves the bays on both sides
       const cell = L && R ? (inward < lineX(this.d, ci) ? L : R) : L || R;
       return cell && { cell, point: s.point };
     }
-    const o = this.ray.ray.origin.clone().divideScalar(IN), dir = this.ray.ray.direction;
-    if (Math.abs(dir.z) < 1e-5) return null;
+    const own = this.ownRays();
     let best = null;
     for (const c of this.d.cells.values()) {
       if (!isRack(this.d, c.j)) continue;
+      const { F, o, dir } = own(c.i);
+      if (Math.abs(dir.z) < 1e-5) continue;
       for (const z of [frontZ(this.d, c.j), backZ(this.d, c.j)]) {
         const t = (z - o.z) / dir.z;
         if (t <= 0 || (s && t > s.dist / IN + 4) || (best && t >= best.t)) continue;
         const p = o.clone().addScaledVector(dir, t);
         if (p.y < 0 || p.y > c.h || p.x < lineX(this.d, c.i) || p.x > lineX(this.d, c.i + 1)) continue;
+        [p.x, p.z] = F.out(p.x, p.z);
         best = { t, cell: c, point: p };
       }
     }
@@ -1113,11 +1241,12 @@ export class ToolController {
       for (const g of this.d.levelGroup(cell, lv)) g.cell.levels = g.cell.levels.filter((l) => l !== g.lv);
       this.app.edited('beam');
       this.app.audio.play('remove', { volume: 0.6 });
-      this.app.decor.puff(V((lineX(this.d, cell.i) + this.PX / 2) * IN, levelTop(lv.hole) * IN, this.midZ(cell.j) * IN), 8, '#d9b48c', 0.8);
+      this.app.decor.puff(this.midOf(cell.i, cell.j, levelTop(lv.hole)).multiplyScalar(IN), 8, '#d9b48c', 0.8);
     }
   }
   levelBox(o, cell, hole, color, withDeck) {
     const top = levelTop(hole);
+    o.at(frameOf(this.d, cell.i));
     const x0 = lineX(this.d, cell.i) + 1.5, x1 = lineX(this.d, cell.i + 1) - 1.5;
     for (const z of [frontZ(this.d, cell.j), backZ(this.d, cell.j)]) o.box(V(x0, top - BEAM_H, z - 1.2), V(x1, top + 0.2, z + 1.2), color, 0.5);
     if (withDeck) o.box(V(x0, top, frontZ(this.d, cell.j)), V(x1, top + PLY_T, backZ(this.d, cell.j)), color, 0.22);
@@ -1127,7 +1256,9 @@ export class ToolController {
    * beams with their plywood, and what is open above. Every edge is a quarter inch step, so the parts add up exactly.
    */
   heightLine(o, cell, lv) {
-    const rows = this.d.levelGroup(cell, lv).map((g) => rowRange(this.d, g.cell.j)), cam = this.app.camera.position;
+    const rows = this.d.levelGroup(cell, lv).map((g) => rowRange(this.d, g.cell.j)), F = frameOf(this.d, cell.i), cam = this.app.camera.position.clone();
+    [cam.x, cam.z] = F.back(cam.x / IN, cam.z / IN).map((v) => v * IN);
+    o.at(F);
     const x0 = lineX(this.d, cell.i), x1 = x0 + this.PX, z0 = Math.min(...rows.map((r) => r[0])), z1 = Math.max(...rows.map((r) => r[1]));
     // every upright this level hangs on: take the one nearest the middle of the screen and nearest the camera
     const spots = [];
@@ -1135,7 +1266,7 @@ export class ToolController {
     if (!spots.length) for (const z of [z0, z1]) for (const s of [-1, 1]) spots.push({ c: [s < 0 ? x0 : x1, z, s, Math.sign(cam.z - z * IN) || 1] });
     for (const q of spots) {
       q.d = Math.hypot(q.c[0] * IN - cam.x, q.c[1] * IN - cam.z);
-      const ends = [0, cell.h / 2, cell.h].map((h) => V(q.c[0], h, q.c[1]).multiplyScalar(IN).project(this.app.camera));
+      const ends = [0, cell.h / 2, cell.h].map((h) => { const [x, z] = F.out(q.c[0], q.c[1]); return V(x, h, z).multiplyScalar(IN).project(this.app.camera); });
       q.on = ends.every((v) => v.z < 1 && Math.abs(v.x) < 0.9 && Math.abs(v.y) < 0.97); q.off = Math.hypot(ends[1].x, ends[1].y * 0.6);
     }
     const least = Math.max(0.5, Math.min(...spots.map((q) => q.d)));
@@ -1173,7 +1304,7 @@ export class ToolController {
       const top = levelTop(lv.hole);
       const { at, sum } = this.heightLine(o, cell, lv);
       // hole ruler labels on the near post
-      const close = this.app.camera.position.distanceTo(at.clone().setY(top).multiplyScalar(IN)) < 6; // further away they would pile up
+      const close = this.app.camera.position.distanceTo(o.place(at.clone().setY(top)).multiplyScalar(IN)) < 6; // further away they would pile up
       for (let k = -3; close && k <= 3; k++) {
         const hh = lv.hole + k;
         if (hh < 0 || hh > maxHole(cell.h) || k === 0) continue;
@@ -1197,11 +1328,12 @@ export class ToolController {
   // ------------------------------------------------------------------ DECKS
   /** The empty surface between a pair of beams, under the cursor: no need to hit the thin beams themselves. */
   openLevelAtRay(maxDist) {
-    const o = this.ray.ray.origin.clone().divideScalar(IN), dir = this.ray.ray.direction;
-    if (Math.abs(dir.y) < 1e-5) return null;
+    const own = this.ownRays();
+    if (Math.abs(this.ray.ray.direction.y) < 1e-5) return null;
     let best = null;
     for (const cell of this.d.cells.values()) for (const lv of cell.levels) {
       if (lv.deck) continue;
+      const { o, dir } = own(cell.i);
       const t = (levelTop(lv.hole) - o.y) / dir.y;
       if (t <= 0 || t > maxDist || (best && t >= best.t)) continue;
       const x = o.x + dir.x * t, z = o.z + dir.z * t, [z0, z1] = rowRange(this.d, cell.j);
@@ -1237,7 +1369,7 @@ export class ToolController {
     this.app.edited('deck', { noCheckpoint: true });
     const top = levelTop(lv.hole);
     this.app.audio.play(value ? 'wood' : 'remove', { volume: value ? 0.5 : 0.7, delay: value ? 0.27 : 0 }); // thunk as the deck lands
-    this.app.decor.puff(V((lineX(this.d, cell.i) + this.PX / 2) * IN, top * IN, this.midZ(cell.j) * IN), 7, '#e2c39a', 1);
+    this.app.decor.puff(this.midOf(cell.i, cell.j, top).multiplyScalar(IN), 7, '#e2c39a', 1);
   }
   frame_decks(o) {
     if (this.hover && this.hover.level) {
@@ -1257,17 +1389,17 @@ export class ToolController {
     return this._faces;
   }
   slotAtRay() {
-    const o = this.ray.ray.origin.clone().divideScalar(IN), dir = this.ray.ray.direction;
+    const own = this.ownRays(), o0 = this.ray.ray.origin.clone().divideScalar(IN), down = this.ray.ray.direction.y;
     // Only faces in front of the first solid thing the ray hits (ground, a post, a sheet, a deck) can be picked —
     // otherwise a click on the ground or through a post grabs some face hidden behind it.
     let tMax = Infinity;
-    if (dir.y < -1e-6) tMax = -o.y / dir.y;
+    if (down < -1e-6) tMax = -o0.y / down;
     const solid = this.pickStructure();
     if (solid) tMax = Math.min(tMax, solid.dist / IN);
     tMax += 8; // sheets sit ~4″ off the post centreline; allow picking the face a sheet hangs on
     let best = null;
     for (const f of this.faces()) {
-      const fo = faceOrigin(this.d, f.axis, f.a, f.b);
+      const fo = faceOrigin(this.d, f.axis, f.a, f.b), { o, dir } = own(f.a);
       let t, u, y;
       if (f.axis === 'z') {
         const zc = fo.z;
@@ -1293,7 +1425,7 @@ export class ToolController {
       best = { t, face: f, slot: s };
     }
     if (!best) return null;
-    const f = best.face;
+    const f = best.face, { o } = own(f.a);
     const camSide = f.axis === 'z' ? Math.sign(o.z - faceOrigin(this.d, f.axis, f.a, f.b).z) || -1 : Math.sign(o.x - faceOrigin(this.d, f.axis, f.a, f.b).x) || -1;
     best.side = this.d.defaultSide(f.axis, f.a, f.b, camSide);
     best.key = slotKey(f.axis, f.a, f.b, best.slot.col, best.slot.tier);
@@ -1303,6 +1435,7 @@ export class ToolController {
     const { face: f, slot: s, side } = h;
     const off = side * (POST / 2 + 0.35 + PLY_T / 2 + s.layer * (PLY_T + 0.05));
     const fo = faceOrigin(this.d, f.axis, f.a, f.b, side);
+    o.at(frameOf(this.d, f.a));
     if (f.axis === 'z') {
       const x0 = fo.x + s.u, z = fo.z + off;
       o.box(V(x0, s.v, z - 0.6), V(x0 + s.w, s.v + s.h, z + 0.6), color, opacity);
@@ -1368,6 +1501,7 @@ export class ToolController {
     const { face: f, slot: s } = h;
     const fo = faceOrigin(this.d, f.axis, f.a, f.b);
     const p = f.axis === 'z' ? V(fo.x + s.u + s.w / 2, s.v + 4, fo.z) : V(fo.x, s.v + 4, fo.z + s.u + s.w / 2);
+    [p.x, p.z] = frameOf(this.d, f.a).out(p.x, p.z);
     this.app.decor.puff(p.multiplyScalar(IN), 6, color, 0.9);
   }
   frame_walls(o) {
@@ -1413,16 +1547,16 @@ export class ToolController {
     if (!s || s.ref.kind !== 'panel') return null;
     const q = this.app.builder.sheets.get(s.ref.key);
     if (!q) return null;
-    const n = q.plane === 'z' ? s.normal.z : s.normal.x;
+    const [nx, nz] = q.f.undir(s.normal.x, s.normal.z), [x, z] = q.f.back(s.point.x, s.point.z), n = q.plane === 'z' ? nz : nx;
     if (Math.abs(n) < 0.7) return null; // its thin edge
-    return { plane: q.plane, c: q.plane === 'z' ? q.cz : q.cx, f: n > 0 ? 1 : -1, p: [q.plane === 'z' ? s.point.x : s.point.z, s.point.y], point: s.point };
+    return { plane: q.plane, c: q.plane === 'z' ? q.cz : q.cx, f: n > 0 ? 1 : -1, turn: q.f, p: [q.plane === 'z' ? x : z, s.point.y], point: V(x, s.point.y, z) };
   }
   brushMove() {
     const w = this.wallAt(), B = this.brush, s = this.app.settings;
     this.hover = w ? { wall: w } : null;
     if (!B || !this.stroke) return;
     if (!w) { B.last = null; B.open.clear(); return; }
-    const same = B.last && B.last.plane === w.plane && B.last.f === w.f && Math.abs(B.last.c - w.c) < 2;
+    const same = B.last && B.last.plane === w.plane && B.last.f === w.f && B.last.turn.a === w.turn.a && Math.abs(B.last.c - w.c) < 2;
     if (same && Math.hypot(w.p[0] - B.last.p[0], w.p[1] - B.last.p[1]) < 0.4) return;
     if (!same) B.open.clear();
     if (this.app.mural.dab(w, same ? B.last.p : w.p, w.p, this.currentSub() === 'erase' ? null : s.brush, s.brushSize, B.open)) this.stroke.n++;
@@ -1471,23 +1605,26 @@ export class ToolController {
       if (!w) return;
       const r = s.brushSize / 2, col = this.currentSub() === 'erase' ? '#ffffff' : s.brush; // a ring the size of the brush
       const at = (a) => { const u = w.p[0] + Math.cos(a) * r, y = w.p[1] + Math.sin(a) * r, c = (w.plane === 'z' ? w.point.z : w.point.x) + w.f * 0.3; return w.plane === 'z' ? V(u, y, c) : V(c, y, u); };
+      o.at(w.turn);
       for (let i = 0; i < 28; i++) { o.line(at((i / 28) * Math.PI * 2), at(((i + 1) / 28) * Math.PI * 2), i % 2 ? '#ffffff' : col); }
       return;
     }
     if (!h || !h.wood) { this.app.ui.tag(null); return; }
     const q = PAINTS.find((p) => p.id === this.app.settings.paint), b = this.thingBox({ type: h.door ? 'door' : 'element', id: h.wood.id });
-    if (b) o.box(b.min.clone().subScalar(0.3), b.max.clone().addScalar(0.3), q.color || '#e8c9a0', 0.35);
+    if (b) o.at(b.f).box(b.min.clone().subScalar(0.3), b.max.clone().addScalar(0.3), q.color || '#e8c9a0', 0.35);
     this.app.ui.tag(`Paint · ${q.name}`, this.mouse);
   }
 
   // ------------------------------------------------------------------ FABRIC
   /** The fabric spot under the cursor. Sheets screwed right over it don't block it, so it also works from outside. */
+  clothFrame(sp) { return frameOf(this.d, +sp.key.split('|')[1]); }
   move_fabric() {
-    const sub = this.currentSub(), s = this.pickStructure(), ray = this.ray.ray, far = s ? s.dist + 14 * IN : Infinity;
+    const own = this.ownRays(), rays = new Map(), rayFor = (sp) => { const k = bandOf(+sp.key.split('|')[1]); if (!rays.has(k)) { const { o, dir } = own(+sp.key.split('|')[1]); rays.set(k, new THREE.Ray(o.multiplyScalar(IN), dir)); } return rays.get(k); };
+    const sub = this.currentSub(), s = this.pickStructure(), far = s ? s.dist + 14 * IN : Infinity;
     const list = sub === 'remove' ? [...this.d.cloths.keys()].map((k) => clothSpot(this.d, k)).filter(Boolean) : clothSpots(this.d, sub);
     let best = null;
     for (const sp of list) {
-      const b = clothBox(sp);
+      const b = clothBox(sp), ray = rayFor(sp);
       this._box.min.fromArray(b.min).multiplyScalar(IN); this._box.max.fromArray(b.max).multiplyScalar(IN);
       if (!ray.intersectBox(this._box, this._hit)) continue;
       const dist = this._hit.distanceTo(ray.origin);
@@ -1534,7 +1671,7 @@ export class ToolController {
     const sp = this.hover && this.hover.sp;
     if (!sp) { this.app.ui.tag(null); return; }
     const b = clothBox(sp), s = this.app.settings, was = this.d.cloths.get(sp.key), off = this.currentSub() === 'remove';
-    o.box(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max), off ? COL.remove : s.cloth, was && !off ? 0.12 : 0.35);
+    o.at(this.clothFrame(sp)).box(new THREE.Vector3(...b.min), new THREE.Vector3(...b.max), off ? COL.remove : s.cloth, was && !off ? 0.12 : 0.35);
     const name = { wrap: 'Rack wrap', curtain: 'Curtain', canopy: 'Ceiling cloth' }[sp.kind], same = was && was.color === s.cloth && was.pattern === s.clothPattern;
     const tip = off ? 'click to take it down' : !was ? `${PATTERNS[s.clothPattern]} · click to hang` : !same ? 'click to change its colour' : sp.kind === 'curtain' ? (was.variant ? 'click to let it fall closed' : 'click to tie it back') : 'Del to take it down';
     this.app.ui.tag(`${name}<div class="sub-l">${tip}</div>`, this.mouse);
@@ -1572,9 +1709,10 @@ export class ToolController {
   }
   layMat() {
     const p = this.hover && this.hover.point;
-    if (!p || this.d.props.some((q) => q.type === 'mat' && Math.abs(q.x - p.x) < MAT_SIZE - 1 && Math.abs(q.z - p.z) < MAT_SIZE - 1 && Math.abs(q.y - p.y) < 6)) return;
+    const near = (q) => { const c = Math.cos(p.turn), s = Math.sin(p.turn), x = q.x - p.x, z = q.z - p.z; return Math.abs(x * c - z * s) < MAT_SIZE - 1 && Math.abs(x * s + z * c) < MAT_SIZE - 1; };
+    if (!p || this.d.props.some((q) => q.type === 'mat' && near(q) && Math.abs(q.y - p.y) < 6)) return;
     if (!this.matStroke.n++) this.d.checkpoint();
-    this.d.props.push({ id: newId(), type: 'mat', x: p.x, y: p.y, z: p.z, rot: 0, color: this.app.settings.fabric, variant: 0 });
+    this.d.props.push({ id: newId(), type: 'mat', x: p.x, y: p.y, z: p.z, rot: p.turn, color: this.app.settings.fabric, variant: 0 });
     this.app.edited('prop', { noCheckpoint: true });
     this.app.audio.play('cloth', { volume: 0.5, pitch: 0.15 });
   }
@@ -1595,28 +1733,31 @@ export class ToolController {
   }
   /** Fire pits: bare ground only, well away from the racks. Shows it on the preview. */
   checkFire(type, p) {
-    if (type === 'trailer') { this.ghostRot = Math.round(this.ghostRot / (Math.PI / 2)) * (Math.PI / 2); if (this.ghost) this.ghost.rotation.y = this.ghostRot; }
-    this.tooClose = !!p && (type === 'firepit' ? !fireOk(this.d, p.x, p.z, p.y) : type === 'trailer' && !trailerOk(this.d, { x: p.x, y: p.y, z: p.z, rot: this.ghostRot }));
+    const site = isSite({ type });
+    this.tooClose = !!p && (type === 'firepit' ? !fireOk(this.d, p.x, p.z, p.y) : site && !trailerOk(this.d, { id: '', ...this.carry, type, x: p.x, y: p.y, z: p.z, rot: this.ghostRot }));
     if (this.ghost) this.ghost.traverse((m) => { if (m.isMesh) { m.material.color.set(this.tooClose ? '#ff6a5a' : '#fff2dc'); m.material.emissive.set(this.tooClose ? '#d02818' : '#ffb070'); } });
   }
-  refuseFire(type) { this.app.toast(type === 'trailer' ? 'The trailer needs open ground, clear of racks and fires' : 'A fire pit goes on open ground, at least 6′ from racks and trailers'); this.app.audio.play('error', { volume: 0.4 }); }
+  refuseFire(type) { this.app.toast(isSite({ type }) ? 'It needs open ground, clear of racks, fires and what is parked there' : 'A fire pit goes on open ground, at least 6′ from racks and trailers'); this.app.audio.play('error', { volume: 0.4 }); }
   snapStep() { return this.app.keys.shift ? 0.5 : this.app.settings.snap || 0.5; }
   /** The grid starts at the building's outside corner, so it lines up with walls and plywood seams. */
   snapOrigin(p) { const c = p && cellAtPoint(this.d, p.x, p.z); return c ? boxOf(this.d, buildingAt(this.d, c.i, c.j)) : this.d.extents() || { x0: 0, z0: 0 }; }
+  /** A point moved to the grid of the building it is in. `turn` is the angle that building stands at. */
+  snapTo(p, snap, half = 0) {
+    const { x0, z0, f = STRAIGHT } = this.snapOrigin(p), [x, z] = f.back(p.x, p.z), on = (v, o) => o + (half ? Math.floor((v - o) / snap) + half : Math.round((v - o) / snap)) * snap;
+    [p.x, p.z] = f.out(on(x, x0), on(z, z0));
+    p.turn = f.a;
+    return p;
+  }
   placeAt() {
     const s = this.surface();
     if (!s) return null;
-    const snap = this.snapStep();
-    const { x0, z0 } = this.snapOrigin(s.p);
     const type = this.carry ? this.carry.type : this.itemType();
     if (type === 'mat') {
       // mats tile edge to edge on their own 2 ft grid
-      const cell = (v, o) => o + (Math.floor((v - o) / MAT_SIZE) + 0.5) * MAT_SIZE;
-      return V(cell(s.p.x, x0), Math.max(0, s.p.y), cell(s.p.z, z0));
+      return this.snapTo(V(s.p.x, Math.max(0, s.p.y), s.p.z), MAT_SIZE, 0.5);
     }
     const lift = this.onMat ? MAT_T : 0; // sit on top of a mat, not inside it
-    const x = x0 + Math.round((s.p.x - x0) / snap) * snap, z = z0 + Math.round((s.p.z - z0) / snap) * snap;
-    return V(x, Math.max(0, s.p.y) + lift, z);
+    return this.snapTo(V(s.p.x, Math.max(0, s.p.y) + lift, s.p.z), this.snapStep());
   }
   move_furnish() { this.moveProp(); }
   move_lights() {
@@ -1641,12 +1782,14 @@ export class ToolController {
     const p = this.placeAt();
     if (this.ghost) {
       this.ghost.visible = !!p && (!this.hoverProp || this.hoverRug);
-      if (p) { this.ghost.position.copy(p); this.ghost.rotation.y = this.ghostRot; }
+      if (p) { this.ghost.position.copy(p); this.ghost.rotation.y = this.turnFor(p); }
     }
     this.hover = p ? { point: p } : null;
     this.checkFire(this.carry ? this.carry.type : this.itemType(), p);
     if (this.matStroke && this.mouse.down) this.layMat();
   }
+  /** A new item is turned from the angle of the building it is put in. */
+  turnFor(p) { const t = this.itemType(); return t === 'mat' ? p.turn : t === 'trailer' ? this.ghostRot : this.ghostRot + p.turn; }
   down_furnish() {
     if (this.tool === 'furnish' && this.currentSub() === 'mat' && (!this.hoverProp || this.hoverRug)) { this.matStroke = { n: 0 }; this.layMat(); return; }
     this.pressProp = this.hoverProp; if (this.pressProp) this.app.controls.enabled = false; }
@@ -1662,7 +1805,7 @@ export class ToolController {
     const p = this.hover.point;
     if (this.tooClose) { this.refuseFire(type); return; }
     this.d.checkpoint();
-    this.d.props.push({ id: newId(), type, x: p.x, y: p.y, z: p.z, rot: this.ghostRot, color: this.app.settings.fabric, variant: this.variantFor(type) });
+    this.d.props.push({ id: newId(), type, x: p.x, y: p.y, z: p.z, rot: this.turnFor(p), color: this.app.settings.fabric, variant: this.variantFor(type) });
     this.app.edited('prop', { noCheckpoint: true });
     this.app.audio.play(['couch', 'armchair', 'rug', 'stool', 'floorchair', 'zafu', 'mat'].includes(type) ? 'cloth' : type === 'lamp' || type === 'lantern' ? 'glass' : 'wood', { volume: 0.75 });
     this.app.decor.puff(p.clone().multiplyScalar(IN), 8, '#d9b48c', 0.9);
@@ -1683,6 +1826,7 @@ export class ToolController {
   removeProp(id) {
     this.d.checkpoint();
     const p = this.d.props.find((q) => q.id === id);
+    if (p && isFixed(p)) { this.d.undoStack.pop(); return; }
     this.d.props = this.d.props.filter((q) => q.id !== id);
     this.d.strings = this.d.strings.filter((q) => q.id !== id);
     this.app.edited('prop', { noCheckpoint: true });
@@ -1704,7 +1848,7 @@ export class ToolController {
     if (this.hover && this.hover.point) {
       const t = this.carry ? this.carry.type : this.itemType();
       const p = this.hover.point;
-      this.app.ui.tag(`${PROP_TYPES[t]?.name || t}${t === 'jug' && this.variantFor(t) ? ' with electric pump' : ''}<div class="sub-l">${this.tooClose ? (t === 'trailer' ? 'needs open ground, clear of racks and fires' : 'needs open ground, 6′ from the racks') : `${ftIn(p.y, true)} up · ${Math.round(((this.ghostRot * 180) / Math.PI) % 360)}° · ${this.carry ? 'scroll' : 'R'} to rotate`}</div>`, this.mouse);
+      this.app.ui.tag(`${(this.carry && kindName(this.carry)) || PROP_TYPES[t]?.name || t}${t === 'jug' && this.variantFor(t) ? ' with electric pump' : ''}<div class="sub-l">${this.tooClose ? (isSite({ type: t }) ? 'needs open ground, clear of everything' : 'needs open ground, 6′ from the racks') : `${ftIn(p.y, true)} up · ${Math.round(((this.ghostRot * 180) / Math.PI) % 360)}° · ${this.carry ? 'scroll' : 'R'} to rotate`}</div>`, this.mouse);
     } else this.app.ui.tag(null);
   }
   frame_lights(o) {

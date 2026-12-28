@@ -22,7 +22,7 @@ export class MuralLayer {
       if (!p || p.type !== 'wall' || !strokes.length) { d.murals.delete(key); continue; }
       const s = sheets.get(k);
       if (!s) continue;
-      const place = `${s.cx},${s.cy},${s.cz},${s.plane},${s.w},${s.h}`, it = this.items.get(key);
+      const place = `${s.cx},${s.cy},${s.cz},${s.plane},${s.w},${s.h},${s.f.a}`, it = this.items.get(key);
       if (it) markOut(it.mesh.geometry, s.out);
       if (it && it.place === place && it.strokes === strokes) continue;
       if (it) this.drop(key);
@@ -46,6 +46,8 @@ export class MuralLayer {
     g.setIndex((s.plane === 'z') === f > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]);
     markOut(g, s.out);
     const mesh = new THREE.Mesh(g, patchSeeThrough(new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.75, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+    const [x, z] = s.f.out(0, 0); // the sheet is described on its building's own ground
+    mesh.position.set(x, 0, z); mesh.rotation.y = s.f.a;
     mesh.receiveShadow = true; mesh.renderOrder = 1;
     this.group.add(mesh);
     const it = { mesh, map, ctx: c.getContext('2d'), place, strokes, H: s.h };
@@ -66,14 +68,14 @@ export class MuralLayer {
   drop(key) { const it = this.items.get(key); this.group.remove(it.mesh); it.mesh.geometry.dispose(); it.mesh.material.dispose(); it.map.dispose(); this.items.delete(key); }
 
   /**
-   * One brush movement from a to b, in wall coordinates [along, up], on the wall plane `at` = { plane, c, f }.
+   * One brush movement from a to b, in wall coordinates [along, up], on the wall plane `at` = { plane, c, f, turn }.
    * Every sheet the brush touches gets its share, so strokes run across the seams. `open` remembers unfinished strokes.
    */
   dab(at, a, b, color, size, open) {
     const d = this.design, r = size / 2;
     let hit = false;
     for (const [k, s] of this.builder.sheets) {
-      if (s.plane !== at.plane || Math.abs((s.plane === 'z' ? s.cz : s.cx) - at.c) > 2) continue;
+      if (s.plane !== at.plane || Math.abs((s.plane === 'z' ? s.cz : s.cx) - at.c) > 2 || s.f.a !== at.turn.a || (s.f.a && (s.f.x !== at.turn.x || s.f.z !== at.turn.z))) continue;
       const u0 = (s.plane === 'z' ? s.cx : s.cz) - s.w / 2, v0 = s.cy - s.h / 2;
       if (Math.max(a[0], b[0]) + r < u0 || Math.min(a[0], b[0]) - r > u0 + s.w || Math.max(a[1], b[1]) + r < v0 || Math.min(a[1], b[1]) - r > v0 + s.h) { open.delete(k); continue; }
       const key = `${k}|${at.f}`, q = (p) => [Math.round((p[0] - u0) * Q), Math.round((p[1] - v0) * Q)], A = q(a), B = q(b);
@@ -85,7 +87,7 @@ export class MuralLayer {
       if (B[0] !== st[2][st[2].length - 2] || B[1] !== st[2][st[2].length - 1]) st[2].push(...B);
       const it = this.items.get(key);
       if (it) this.draw(it, color, size, [...A, ...B].map((v) => v / Q));
-      else this.make(key, s, `${s.cx},${s.cy},${s.cz},${s.plane},${s.w},${s.h}`, strokes);
+      else this.make(key, s, `${s.cx},${s.cy},${s.cz},${s.plane},${s.w},${s.h},${s.f.a}`, strokes);
       hit = true;
     }
     return hit;

@@ -3,9 +3,9 @@ import { icon } from './icons.js';
 import { ROOMS } from './generator.js';
 import { layoutsFor } from './teaGenerator.js';
 import { dropBuilding } from './actions.js';
-import { WIDTHS, LENGTHS, sizeName, sizeRect, findSpot, boxOf, buildingAt, roomAt, shapeOf, canAdd } from './buildings.js';
+import { WIDTHS, LENGTHS, sizeName, sizeRect, findSpot, boxOf, buildingAt, roomAt, shapeOf, canAdd, middleOf } from './buildings.js';
 import { ftIn, levelTop } from './config.js';
-import { cellAtPoint, lineX, rowRange, isTea } from './layout.js';
+import { cellAtPoint, lineX, rowRange, isTea, frameOf } from './layout.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
 
@@ -23,7 +23,7 @@ export class Creator {
     if (app.state !== 'build') return;
     app.ui.closePop();
     const g = at || T.ground();
-    this.aim = g && Math.hypot(g.x, g.z) < 3000 ? { x: g.x, z: g.z } : { x: 0, z: 0 };
+    this.aim = g && Math.hypot(g.x, g.z) < (app.design.site ? 4200 : 3000) ? { x: g.x, z: g.z } : { x: 0, z: 0 };
     this.under = null;
     if (at) this.under = null; else if (!replace) { const s = T.thingAtCursor(), c = s && app.cellOf(s); if (c) this.under = buildingAt(app.design, c.i, c.j); }
     else this.under = replace;
@@ -45,8 +45,8 @@ export class Creator {
   }
   /** A redesign keeps the building where it is, and as big as it is until another size is picked. */
   startRedesign() {
-    const d = this.app.design, b = this.box(this.under);
-    this.aim = { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 };
+    const d = this.app.design;
+    this.aim = middleOf(this.box(this.under));
     this.keep = shapeOf(d, this.under);
     if (this.keep) { this.w = this.keep.w; this.len = this.keep.len; }
     if (!this.under.includes(this.cell)) this.cell = this.under[0];
@@ -87,6 +87,7 @@ export class Creator {
     if (this.replace && (this.keep || !this.whole)) {
       // the building, or the one room, that will change
       const d = this.app.design, y = levelTop(0);
+      o.at(frameOf(d, this.under[0].i));
       for (const c of this.whole ? this.under : this.room) { const [z0, z1] = rowRange(d, c.j); o.box(V(lineX(d, c.i), y, z0), V(lineX(d, c.i + 1), y + 3, z1), '#ffb27a', 0.22); }
       return;
     }
@@ -109,7 +110,7 @@ export class Creator {
     this.app.audio.play('select', { volume: 0.35 });
     this.render();
   }
-  moveTo(g) { if (!g || this.replace || Math.hypot(g.x, g.z) > 3000) return; this.aim = { x: g.x, z: g.z }; this.app.audio.play('click', { volume: 0.35 }); }
+  moveTo(g) { if (!g || this.replace || Math.hypot(g.x, g.z) > (this.app.design.site ? 4200 : 3000)) return; this.aim = { x: g.x, z: g.z }; this.app.audio.play('click', { volume: 0.35 }); }
   render() {
     const app = this.app, S = app.settings, rooms = S.rooms, L = layoutsFor(this.w, this.len);
     const pick = (label, key, list, cur) => `<div><span class="lbl">${label}</span><div class="seg wide">${list.map(([v, ft]) => `<button data-${key}="${v}" class="${v === cur ? 'on' : ''}">${ft}′</button>`).join('')}</div></div>`;

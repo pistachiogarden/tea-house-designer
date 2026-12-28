@@ -4,6 +4,9 @@ import { easeOutBack } from './ease.js';
 import { buildProp, buildString } from './furniture.js';
 import { makeGlowSprite } from './textures.js';
 import { showRoof, swingDoors } from './trailer.js';
+import { liftRoof } from './yard.js';
+import { KINDS, CHIBA } from './site.js';
+import { dockState } from './dock.js';
 import { seeUniforms } from './seethrough.js';
 
 const POOL = 12;      // unshadowed point lights
@@ -99,6 +102,7 @@ export class Decor {
     for (const [id, it] of this.items) {
       if (!live.has(id)) { this.group.remove(it.group); this.disposeGroup(it.group); this.items.delete(id); }
     }
+    for (const it of this.items.values()) if (it.kind === 'prop' && it.obj.type === 'trailer') it.group.userData.dock(dockState(d, it.obj));
     this.collectEmitters();
     for (const l of this.shadowPool) l.shadow.needsUpdate = true;
   }
@@ -156,7 +160,8 @@ export class Decor {
         if (g.userData.baseY === undefined) g.userData.baseY = g.position.y;
         const age = now - it.born;
         if (age < 0) { g.visible = false; continue; }
-        g.visible = true;
+        g.visible = !(this.design.site && it.obj.type !== 'trailer' && !KINDS[it.obj.type] && this.tucked(it.obj, camera));
+        if (!g.visible) continue;
         if (age < 0.9) {
           const k = Math.min(1, age / 0.65);
           const fall = 1 - bounceOut(k);
@@ -173,6 +178,7 @@ export class Decor {
         if (k >= 1) it.newWings = null;
       }
       if (it.kind === 'prop' && it.obj.type === 'trailer') { showRoof(it.group, seeUniforms.uSee.value); swingDoors(it.group, dt); continue; }
+      if (it.kind === 'prop' && KINDS[it.obj.type]) { liftRoof(it.group, seeUniforms.uSee.value); continue; }
       it.group.traverse((m) => { if (m.userData.flame) { m.scale.set(1 + Math.sin(t * 13 + m.id) * 0.08, 1 + Math.sin(t * 9.3) * 0.18 + Math.sin(t * 23) * 0.06, 1); } });
     }
     // assign emitters to the light pool, nearest to the camera first
@@ -212,5 +218,16 @@ export class Decor {
     }
   }
 
+  /** Furniture under Chiba's roof is not drawn from far away: it could hardly be seen, and there is a lot of it. */
+  tucked(p, camera) {
+    if (Math.abs(p.x - CHIBA[0]) > 745 || p.z < CHIBA[1] - 372 || p.z > CHIBA[1] + 290 || seeUniforms.uSee.value > 0.5) return false;
+    return Math.hypot(p.x * IN - camera.position.x, camera.position.y, p.z * IN - camera.position.z) > 45 && !this.design.props.some((q) => q.type === 'chiba' && q.variant === 1);
+  }
   pickables() { return [this.group]; }
+  /** What furniture can stand on inside the buildings of the real site. */
+  floors() {
+    const out = [];
+    for (const it of this.items.values()) if (it.kind === 'prop' && (KINDS[it.obj.type] || {}).inside) it.group.traverse((m) => { if (m.isMesh && m.visible) out.push(m); });
+    return out;
+  }
 }

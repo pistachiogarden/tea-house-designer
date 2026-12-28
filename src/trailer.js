@@ -14,14 +14,14 @@ const SKIRT = 18, F = 30, CEIL = 106, ROOF = 110, SLIDE_LOW = 27, SLIDE_TOP = 10
 const LEFT = 524, RIGHT = 742, FRONT = 497, REAR = 1286;
 
 // ------------------------------------------------------------------ materials
-function canvasTex(w, h, draw) {
+export function canvasTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   draw(c.getContext('2d'), w, h);
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8;
   return t;
 }
-const grain = (g, x, y, w, h, n, a) => { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(70,42,20,${Math.random() * a})`; g.fillRect(x, y + Math.random() * h, w, 0.6 + Math.random() * 1.6); } };
+export const grain = (g, x, y, w, h, n, a) => { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(70,42,20,${Math.random() * a})`; g.fillRect(x, y + Math.random() * h, w, 0.6 + Math.random() * 1.6); } };
 let _mats;
 const PLANAR = { floor: 48, oak: 40, stone: 40 }; // inches that one tile of the picture covers
 function materials() {
@@ -58,14 +58,14 @@ function materials() {
 }
 
 // ------------------------------------------------------------------ a kit gathers parts and joins them by material
-class Kit {
-  constructor(turn) { this.by = new Map(); this.turn = turn; this.base = null; }
+export class Kit {
+  constructor(turn, planar = PLANAR) { this.by = new Map(); this.turn = turn; this.base = null; this.planar = planar; }
   add(mat, geo, m, out) {
     let g = geo.index ? geo.toNonIndexed() : geo.clone();
     for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k);
     if (m) g.applyMatrix4(m);
     if (this.base) g.applyMatrix4(this.base);
-    const P = g.attributes.position, N = g.attributes.normal, n = P.count, S = PLANAR[mat];
+    const P = g.attributes.position, N = g.attributes.normal, n = P.count, S = this.planar[mat];
     if (S) for (let i = 0; i < n; i++) { // the grain runs the long way of the trailer, whatever the part's size
       const ax = Math.abs(N.getX(i)), ay = Math.abs(N.getY(i)), az = Math.abs(N.getZ(i));
       const [u, v] = ay >= ax && ay >= az ? [P.getZ(i), P.getX(i)] : ax >= az ? [P.getZ(i), P.getY(i)] : [P.getX(i), P.getY(i)];
@@ -73,7 +73,7 @@ class Kit {
     }
     const a = new Float32Array(n * 2);
     if (out) { // which way is out, in the world: see seethrough.js
-      const c = Math.round(Math.cos(this.turn)), s = Math.round(Math.sin(this.turn)), ox = out[0] * c + out[1] * s, oz = out[1] * c - out[0] * s;
+      const fine = (v) => Math.round(v * 1e6) / 1e6, c = fine(Math.cos(this.turn)), s = fine(Math.sin(this.turn)), ox = out[0] * c + out[1] * s, oz = out[1] * c - out[0] * s;
       for (let i = 0; i < n; i++) { a[i * 2] = ox; a[i * 2 + 1] = oz; }
     }
     g.setAttribute('aOut', new THREE.BufferAttribute(a, 2));
@@ -103,7 +103,7 @@ class Kit {
 }
 
 /** Split a wall into rectangles around its openings. */
-function around(a0, a1, y0, y1, holes) {
+export function around(a0, a1, y0, y1, holes) {
   const cut = (lo, hi, list) => [...new Set([lo, ...list.filter((v) => v > lo && v < hi), hi])].sort((p, q) => p - q);
   const A = cut(a0, a1, holes.flatMap((h) => [h.a0, h.a1])), out = [];
   for (let i = 0; i + 1 < A.length; i++) {
@@ -115,7 +115,7 @@ function around(a0, a1, y0, y1, holes) {
 
 // ------------------------------------------------------------------ the trailer
 function construct(turn) {
-  const shell = new Kit(turn), roof = new Kit(turn), sofa = new Kit(turn), bench = new Kit(turn), bed = new Kit(turn), solids = [];
+  const shell = new Kit(turn), roof = new Kit(turn), sofa = new Kit(turn), bench = new Kit(turn), bed = new Kit(turn), awning = new Kit(turn), solids = [], steps = [];
   const solid = (x0, x1, y0, y1, z0, z1) => solids.push(new THREE.Box3(new THREE.Vector3(Math.min(x0, x1), y0, Math.min(z0, z1)), new THREE.Vector3(Math.max(x0, x1), y1, Math.max(z0, z1))));
   const block = (x0, x1, z0, z1, y0, y1) => solid(X(x0), X(x1), y0, y1, Z(z0), Z(z1));
 
@@ -200,10 +200,14 @@ function construct(turn) {
   const plate = (w) => new THREE.PlaneGeometry(w, w * 0.3125);
   shell.at('name', plate(40), X(LEFT) - 0.25, 78, Z(552), 0, -Math.PI / 2, 0, [-1, 0]); shell.at('name', plate(28), X(798) + 0.25, 76, Z(1062), 0, Math.PI / 2, 0, [1, 0]);
   // fold-out steps
-  for (const z of [670, 1163.5]) for (const [k, y] of [[0, 20], [1, 10]]) {
-    const x0 = X(RIGHT) + k * 10, z0 = Z(z) - 13, z1 = Z(z) + 13;
-    shell.box('black', x0, x0 + 10.5, y - 1.4, y, z0, z1); for (const q of [z0, z1 - 1]) shell.box('steel', x0 + 1, x0 + 9.5, 0, y - 1.4, q, q + 1);
-    solid(x0, x0 + 10.5, 0, y, z0, z1);
+  for (const z of [670, 1163.5]) {
+    const kit = new Kit(turn), boxes = [];
+    for (const [k, y] of [[0, 20], [1, 10]]) {
+      const x0 = X(RIGHT) + k * 10, z0 = Z(z) - 13, z1 = Z(z) + 13;
+      kit.box('black', x0, x0 + 10.5, y - 1.4, y, z0, z1); for (const q of [z0, z1 - 1]) kit.box('steel', x0 + 1, x0 + 9.5, 0, y - 1.4, q, q + 1);
+      boxes.push(new THREE.Box3(new THREE.Vector3(x0, 0, z0), new THREE.Vector3(x0 + 10.5, y, z1)));
+    }
+    steps.push({ parts: kit.join(), boxes });
   }
   for (const z of [712, 1122]) { shell.plan('black', RIGHT, RIGHT + 5, z - 5, z + 5, 88, 95); shell.plan('glow', RIGHT + 5, RIGHT + 8, z - 4, z + 4, 89, 94); shell.bar('steel', [X(RIGHT) + 2, 56, Z(z + 2)], [X(RIGHT) + 2, 78, Z(z + 2)], 1, 1); }
 
@@ -212,8 +216,8 @@ function construct(turn) {
   for (const z of [640, 1010]) { roof.box('white', X(633) - 14, X(633) + 14, ROOF + 1, ROOF + 11, Z(z) - 19, Z(z) + 19, { r: 3.5 }); for (let k = -3; k <= 3; k++) roof.box('black', X(633) - 9, X(633) + 9, ROOF + 10.6, ROOF + 11.1, Z(z) + k * 3 - 0.5, Z(z) + k * 3 + 0.5); }
   for (const [x, z] of [[640, 745], [633, 1190]]) roof.box('white', X(x) - 8, X(x) + 8, ROOF + 1, ROOF + 5, Z(z) - 8, Z(z) + 8, { r: 1.5 });
   roof.at('clear', new THREE.SphereGeometry(11, 24, 8, 0, Math.PI * 2, 0, Math.PI / 2.6), X(704), ROOF - 5, Z(808)); roof.cyl('white', 1.5, 1.5, 7, X(560), ROOF + 4, Z(900));
-  roof.cyl('soft', 2.6, 2.6, (1255 - 725) / U, X(RIGHT) + 4, ROOF + 3.6, Z(990), Math.PI / 2); // rolled awning
-  for (const z of [725, 1255]) roof.box('black', X(RIGHT), X(RIGHT) + 7, ROOF - 0.5, ROOF + 6.6, Z(z) - 1, Z(z) + 1);
+  awning.cyl('soft', 2.6, 2.6, (1255 - 725) / U, X(RIGHT) + 4, ROOF + 3.6, Z(990), Math.PI / 2); // rolled awning
+  for (const z of [725, 1255]) awning.box('black', X(RIGHT), X(RIGHT) + 7, ROOF - 0.5, ROOF + 6.6, Z(z) - 1, Z(z) + 1);
   for (const [x, z] of [[600, 910], [600, 1100], [660, 1180], [560, 1220], [600, 700], [560, 800], [650, 770], [560, 590]]) { roof.cyl('white', 3.4, 3.4, 0.5, X(x), CEIL - 0.2, Z(z)); roof.cyl('glow', 2.6, 2.6, 0.3, X(x), CEIL - 0.5, Z(z)); }
 
   // ---------------------------------------------------------------- inside
@@ -331,16 +335,16 @@ function construct(turn) {
     const b = new THREE.Box3(new THREE.Vector3(X(RIGHT) - 2.4, F, Z(z0)), new THREE.Vector3(X(RIGHT), DOOR_TOP, Z(z1)));
     return { parts: k.join(), x: X(RIGHT), z: Z(hinge), swing: s * 2.85, box: b };
   });
-  return { shell: shell.join(), roof: roof.join(), sofa: sofa.join(), bench: bench.join(), bed: bed.join(), doors, solids };
+  return { shell: shell.join(), roof: roof.join(), sofa: sofa.join(), bench: bench.join(), bed: bed.join(), awning: awning.join(), steps, doors, solids };
 }
 
 const built = new Map(); // one set of shapes for each way it can face
-const quarter = (rot) => ((Math.round((rot || 0) / (Math.PI / 2)) % 4) + 4) % 4;
+const heading = (rot) => ((Math.round((rot || 0) * 1000) % 6283) + 6283) % 6283;
 
 /** variant 1 leaves the roof off, like the drawing. `soft` is the upholstery. */
 export function buildTrailer(p, soft) {
-  const q = quarter(p.rot), M = materials();
-  if (!built.has(q)) built.set(q, construct((q * Math.PI) / 2));
+  const q = heading(p.rot), M = materials();
+  if (!built.has(q)) built.set(q, construct(p.rot || 0));
   const T = built.get(q), g = new THREE.Group();
   const make = (parts, into) => {
     for (const [mat, geo] of parts) {
@@ -355,7 +359,11 @@ export function buildTrailer(p, soft) {
   u.roof = make(T.roof, new THREE.Group()); u.parts = {};
   for (const k of ['sofa', 'bench', 'bed']) g.add((u.parts[k] = make(T[k], new THREE.Group())));
   g.add(u.roof);
-  u.solids = T.solids;
+  g.add((u.awning = make(T.awning, new THREE.Group())), (u.flaps = new THREE.Group()));
+  u.steps = T.steps.map((s) => { const o = make(s.parts, new THREE.Group()); g.add(o); return o; });
+  u.dock = (state) => dress(u, T, soft, state);
+  u.solids = T.solids; u.docked = '';
+  u.dock({ steps: [0, 0], awning: true, flaps: [], corners: [] });
   u.doors = T.doors.map((d) => {
     const pivot = make(d.parts, new THREE.Group());
     pivot.position.set(d.x, 0, d.z);
@@ -372,12 +380,51 @@ export function buildTrailer(p, soft) {
     lights: [{ pos: at(610, 1060, CEIL - 26), color: warm, intensity: 13, distance: 6 }, { pos: at(600, 690, CEIL - 24), color: warm, intensity: 8, distance: 4.5 }, { pos: at(650, 768, CEIL - 20), color: warm, intensity: 4, distance: 2.6 }, { pos: at(764, 1122, 91), color: warm, intensity: 5, distance: 5 }],
   };
 }
+/**
+ * Fit a trailer to the racks around it (see dockState). The steps stand on the rack's floor, lower the higher that is, and
+ * fold away once it is level with the door. The awning makes room for the rack's roof, and canvas closes the gap between the two.
+ */
+function dress(u, T, soft, state) {
+  const sig = JSON.stringify(state);
+  if (u.docked === sig) return;
+  u.docked = sig;
+  u.solids = [...T.solids];
+  u.steps.forEach((o, i) => {
+    const up = state.steps[i], k = (F - up) / F;
+    o.visible = up < 20;
+    o.position.y = up; o.scale.y = Math.max(0.05, k);
+    if (o.visible) for (const b of T.steps[i].boxes) u.solids.push(new THREE.Box3(b.min.clone(), b.max.clone().setY(up + b.max.y * k)));
+  });
+  u.wantAwning = state.awning;
+  for (const m of [...u.flaps.children]) { u.flaps.remove(m); m.geometry.dispose(); }
+  for (const f of state.flaps) {
+    const run = f.to - f.from, drop = f.y1 - f.y0, mid = (f.a + f.b) / 2, m = new THREE.Mesh(new THREE.BoxGeometry(Math.hypot(run, drop), 0.4, f.b - f.a + 1), soft);
+    m.position.set((f.from + f.to) / 2, (f.y0 + f.y1) / 2, mid);
+    m.rotation.z = Math.atan2(drop, run);
+    if (f.along === 'x') { m.position.set(mid, (f.y0 + f.y1) / 2, (f.from + f.to) / 2); m.rotation.set(0, -Math.PI / 2, Math.atan2(drop, run)); }
+    m.castShadow = m.receiveShadow = true;
+    m.userData.propId = u.propId;
+    u.flaps.add(m);
+  }
+  for (const [a, b, c] of state.corners) {
+    const g = new THREE.BufferGeometry(), s = 0.05;
+    g.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...a, ...c, ...b], 3)); // seen from both sides
+    g.setAttribute('uv', new THREE.Float32BufferAttribute([a, b, c, a, c, b].flatMap((p) => [p[0] * s, p[2] * s]), 2));
+    g.computeVertexNormals();
+    const m = new THREE.Mesh(g, soft);
+    m.castShadow = m.receiveShadow = true;
+    m.userData.propId = u.propId;
+    u.flaps.add(m);
+  }
+  u.roofOn = undefined; // looked at again on the next frame
+}
 /** The roof goes away when it is taken off or when you look into the buildings. Mesh by mesh, so outlines follow. */
 export function showRoof(g, see) {
   const on = !g.userData.open && see < 0.5;
   if (g.userData.roofOn === on) return;
   g.userData.roofOn = on;
-  for (const m of g.userData.roof.children) m.visible = on;
+  for (const m of [...g.userData.roof.children, ...g.userData.flaps.children]) m.visible = on;
+  for (const m of g.userData.awning.children) m.visible = on && g.userData.wantAwning;
 }
 export function swingDoors(g, dt) {
   for (const d of g.userData.doors) {

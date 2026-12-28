@@ -24,10 +24,15 @@ export class Overlay {
     this.labelQueue = [];
   }
 
-  begin() { this.pos.length = 0; this.col.length = 0; this.boxN = 0; this.labelQueue.length = 0; }
+  /** Draw on ground turned by a frame (see layout.js) from here on; without one, in the world as it is. */
+  at(f = null) { this.f = f && f.a ? f : null; return this; }
+  place(p) { if (!this.f) return p; const [x, z] = this.f.out(p.x, p.z); return new THREE.Vector3(x, p.y, z); }
+
+  begin() { this.f = null; this.pos.length = 0; this.col.length = 0; this.boxN = 0; this.labelQueue.length = 0; }
 
   line(a, b, color = '#fff4e0') {
     const c = new THREE.Color(color);
+    a = this.place(a); b = this.place(b);
     this.pos.push(a.x * IN, a.y * IN, a.z * IN, b.x * IN, b.y * IN, b.z * IN);
     this.col.push(c.r, c.g, c.b, c.r, c.g, c.b);
   }
@@ -44,7 +49,7 @@ export class Overlay {
     this.label(A.clone().add(B).multiplyScalar(0.5), text);
   }
 
-  label(p, text, cls = '') { this.labelQueue.push({ p: p.clone(), text, cls }); }
+  label(p, text, cls = '') { this.labelQueue.push({ p: this.place(p).clone(), text, cls }); }
 
   box(min, max, color = '#7fe0a0', opacity = 0.22, through = false) {
     let b = this.boxes[this.boxN];
@@ -60,7 +65,8 @@ export class Overlay {
     }
     this.boxN++;
     b.mesh.visible = true;
-    b.mesh.position.set((min.x + max.x) / 2 * IN, (min.y + max.y) / 2 * IN, (min.z + max.z) / 2 * IN);
+    b.mesh.position.copy(this.place(new THREE.Vector3((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2))).multiplyScalar(IN);
+    b.mesh.rotation.y = this.f ? this.f.a : 0;
     b.mesh.scale.set(Math.max(0.01, (max.x - min.x)) * IN, Math.max(0.01, (max.y - min.y)) * IN, Math.max(0.01, (max.z - min.z)) * IN);
     b.mesh.material.color.set(color);
     b.mesh.material.opacity = opacity;

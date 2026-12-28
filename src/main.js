@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { CameraRig } from './camera.js';
-import { buildTeaHouse, gapOf, isTea, pitchOf, bayAt, bandOf, plotAt } from './layout.js';
+import { buildTeaHouse, gapOf, isTea, pitchOf, bayAt, bandOf, plotAt, frameOf, lineZ, isRack, cellAtPoint } from './layout.js';
 import { Walker } from './walk.js';
 import { IN, POST } from './config.js';
-import { Design, encodeDesign, decodeDesign } from './design.js';
+import { Design, encodeDesign, decodeDesign, newId } from './design.js';
 import { createMaterials, popUniforms } from './materials.js';
 import { setMaxAnisotropy } from './textures.js';
 import { StructureBuilder } from './builder.js';
@@ -19,7 +19,9 @@ import { UI } from './ui.js';
 import { Wheel } from './wheel.js';
 import { Creator } from './creator.js';
 import { catalogWheel, cellOf } from './actions.js';
-import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName } from './buildings.js';
+import { marsSite, isSite, KINDS, CHIBA, kindName } from './site.js';
+import { Compass } from './compass.js';
+import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt } from './buildings.js';
 import { MenuScene } from './menu.js';
 import { audio } from './audio.js';
 import { warmUp } from './warmup.js';
@@ -90,6 +92,7 @@ class App {
     this.timePlaying = false; // the time stays where it is set
     this.timeSpeed = 1;
     this.ui = new UI(this);
+    this.compass = new Compass(this);
     this.wheel = new Wheel(this);
     this.creator = new Creator(this);
     this.menu = new MenuScene(renderer);
@@ -142,6 +145,7 @@ class App {
       const seed = randomSeedString();
       this.startDive(() => this.createTeaHouse(seed));
     };
+    $('#m-mars').onclick = () => { audio.play('confirm', { volume: 0.6 }); this.startDive(() => this.createMars()); };
     $('#m-load').onclick = () => {
       $('#m-load-panel').classList.toggle('hidden');
       if (!$('#m-seed').value) $('#m-seed').value = randomSeedString();
@@ -172,10 +176,10 @@ class App {
       this.startDive(() => {
         this.loadJSON(json, modified);
         // the Mesa is new: park it once in a design from before it existed. Taken away, it stays away.
-        if (!localStorage.getItem('mrd.mesa') && parkTrailer(this.design)) this.afterLoad();
+        if (!this.design.site && !localStorage.getItem('mrd.mesa') && parkTrailer(this.design)) this.afterLoad();
         // the same for the 12 × 24 structure, beside a lone 24 × 24
         const all = listBuildings(this.design), s = all.length === 1 && shapeOf(this.design, all[0]);
-        if (!localStorage.getItem('mrd.annex') && s && s.w === 2 && s.len === 24 && addAnnex(this.design)) this.afterLoad();
+        if (!this.design.site && !localStorage.getItem('mrd.annex') && s && s.w === 2 && s.len === 24 && addAnnex(this.design)) this.afterLoad();
         try { localStorage.setItem('mrd.mesa', '1'); localStorage.setItem('mrd.annex', '1'); } catch (e) { /* private mode */ }
       });
     };
@@ -226,7 +230,7 @@ class App {
     const T = this.focusPoint();
     this.landing = {
       t: 0, dur: 4.2,
-      from: T.clone().add(new THREE.Vector3(60, 340, 210)),
+      from: T.clone().add(this.design.site ? new THREE.Vector3(0, 420, 60) : new THREE.Vector3(60, 340, 210)),
       to: T.clone().add(this.viewOffset()),
       lookFrom: T.clone().add(new THREE.Vector3(0, 0, -120)), lookTo: T.clone(),
     };
@@ -248,7 +252,9 @@ class App {
     audio.unduckMusic(4);
     this.decor.puff(this.focusPoint().setY(0.1), 26, '#c98a62', 3.2);
     if (this.pendingReveal) { this.pendingReveal = false; this.reveal(); }
-    if (isTea(this.design) && !this.modified) {
+    if (this.design.site && !this.modified) {
+      setTimeout(() => this.toast('Mars as it stands. Click open ground to build, or a floor in Chiba to furnish it.'), 600);
+    } else if (isTea(this.design) && !this.modified) {
       setTimeout(() => this.toast('Click a floor, a wall, a rack or the ground to add things there.'), 600);
     } else if (!this.design.cells.size) {
       setTimeout(() => this.toast('Welcome to Mars. Click the ground to build.'), 600);
@@ -280,45 +286,71 @@ class App {
     const e = siteExtents(this.design);
     let r = 8;
     if (e) r = Math.max(8, (e.x1 - e.x0 + e.z1 - e.z0) * IN * 0.9);
+    if (this.design.site) return new THREE.Vector3(0, r * 0.46, r * 0.5); // facing north
     return new THREE.Vector3(r * 0.75, r * 0.6, r * 1.05);
   }
   randomSeed() { return randomSeedString(); }
 
   /** New projects start as two frames, 24 × 24 and 12 × 24, with the Mesa beside them. */
   createTeaHouse(seed) {
+    this.design.site = '';
     buildTeaHouse(this.design);
     parkTrailer(this.design);
     addAnnex(this.design);
     this.pendingReveal = true;
     this.design.seed = seed; this.design.plan = 'frame'; this.design.name = '';
     this.design.undoStack.length = 0;
-    this.world.setSiteSeed(seed);
+    this.layGround(seed);
     this.modified = false;
     this.design.emit('load');
+  }
+  /** Or on top of what stands at Mars right now, see site.js. */
+  createMars() {
+    const d = this.design;
+    buildTeaHouse(d); // for its rack sizes only: no building of yours stands there yet
+    this.layCamp();
+    d.seed = 'mars'; d.plan = 'mars'; d.name = '';
+    d.undoStack.length = 0;
+    this.modified = false; this.pendingReveal = false;
+    d.emit('load');
+  }
+  layCamp() {
+    const d = this.design, { props, strings } = marsSite();
+    d.clear();
+    d.site = 'mars'; d.props = props.map((p) => ({ id: newId(), ...p })); d.strings = strings.map((s) => ({ id: newId(), ...s }));
+  }
+  /** The ground of the site: level and clear of rocks where the real camp is. */
+  layGround(seed) {
+    const w = this.world, near = [CHIBA, ...this.design.props.filter((p) => p.type === 'workshop').map((p) => [p.x, p.z])];
+    w.site = this.design.site ? (x, z) => near.some(([a, b], i) => Math.abs(x / IN - a) < (i ? 300 : 860) && Math.abs(z / IN - b) < (i ? 300 : 440)) : null;
+    w.setSiteSeed(seed);
   }
   /** The chosen layout plus the ticked rooms, e.g. 'tea:four+kitchen,desk'. */
   fullPlan() { const { plan, rooms } = this.settings; return plan.startsWith('tea:') ? `${plan}+${ROOMS.map((r) => r[0]).filter((r) => rooms.has(r)).join(',')}` : plan; }
   clearAll() {
     if (!this.design.cells.size && !this.design.props.length) return;
-    this.design.checkpoint(); this.design.clear(); this.tools.selected = null; this.edited('clear');
+    const camp = this.design.site;
+    this.design.checkpoint(); if (camp) this.layCamp(); else this.design.clear(); this.tools.selected = null; this.edited('clear');
     this.selectTool('look', true);
+    if (camp) { this.toast('Mars is back as it stands. Ctrl+Z brings your build back'); audio.play('remove', { volume: 0.5 }); return; }
     this.toast('Cleared everything. Click the ground to build, or Ctrl+Z to bring it back'); audio.play('remove', { volume: 0.5 });
   }
   /** Keep the building, take out everything in it. */
   emptyRooms() {
     const d = this.design;
-    const stay = d.props.filter((p) => p.type === 'trailer');
-    if (d.props.length === stay.length && !d.strings.length && !d.cloths.size) return;
-    d.checkpoint(); d.props = stay; d.strings = []; d.cloths.clear(); this.tools.selected = null; this.edited('clear');
+    const theirs = (x, z) => d.site && !cellAtPoint(d, x, z); // the camp's own things
+    const stay = d.props.filter((p) => isSite(p) || theirs(p.x, p.z)), lights = d.strings.filter((s) => theirs(s.a[0], s.a[2]));
+    if (d.props.length === stay.length && d.strings.length === lights.length && !d.cloths.size) return;
+    d.checkpoint(); d.props = stay; d.strings = lights; d.cloths.clear(); this.tools.selected = null; this.edited('clear');
     this.toast('Emptied the rooms. Ctrl+Z brings it back'); audio.play('remove', { volume: 0.5 });
   }
   /** Build a seed. `plan` is what to make: a tea house layout or a random building (see PLANS in generator.js). */
   generateSeed(seed, { deferReveal = false, plan = this.fullPlan() } = {}) {
-    if (this.state === 'build' && this.design.cells.size) this.design.checkpoint();
-    this.design.name = '';
+    if (this.state === 'build' && (this.design.cells.size || this.design.site)) this.design.checkpoint();
+    this.design.name = ''; this.design.site = '';
     const arch = generate(this.design, seed, plan); // emits 'load'
     if (parkTrailer(this.design)) this.afterLoad();
-    this.world.setSiteSeed(seed);
+    this.layGround(seed);
     this.modified = false;
     this.pendingReveal = deferReveal;
     if (!deferReveal) this.reveal();
@@ -327,12 +359,13 @@ class App {
   }
   loadJSON(json, modified) {
     this.design.load(json);
-    this.world.setSiteSeed(this.design.seed || 'mars');
+    this.layGround(this.design.seed || 'mars');
     this.modified = !!modified;
-    this.pendingReveal = true;
+    this.pendingReveal = !this.design.site;
   }
   afterLoad() {
     this.version++;
+    if (!!this.world.site !== !!this.design.site) this.layGround(this.design.seed || 'mars'); // also when undo crosses over
     this.builder.rebuild();
     this.decor.skipPop = true;
     this.decor.rebuild();
@@ -360,7 +393,7 @@ class App {
     const now = performance.now() / 1000;
     const end = this.builder.lastCascadeEnd - popUniforms.uNow.value;
     let k = 0;
-    for (const [id, it] of this.decor.items) if (!had || !had.has(id)) it.born = now + Math.max(0.3, end) + 0.2 + (k++) * 0.04;
+    for (const [id, it] of this.decor.items) if ((!had || !had.has(id)) && !(this.design.site && !had)) it.born = now + Math.max(0.3, end) + 0.2 + (k++) * 0.04;
     if (!had) this.mural.showAt = now + Math.max(0.3, end) + 0.3; // once the walls stand
     this.cloth.reveal(now + Math.max(0.3, end) + 0.5 + k * 0.04, had);
     // sounds land on the animation's real beats: steel clinks as uprights/beams arrive, wood thunks as roofs land
@@ -420,6 +453,7 @@ class App {
     const e = siteExtents(this.design);
     if (!e) { this.world.fitShadow(new THREE.Vector3(), 14); return; }
     const c = new THREE.Vector3((e.x0 + e.x1) / 2 * IN, 0, (e.z0 + e.z1) / 2 * IN);
+    if (this.design.site) { this.world.fitShadow(c, Math.max(66, Math.hypot(e.x1 - e.x0, e.z1 - e.z0) * IN * 0.5 + 6)); return; }
     const r = Math.hypot(e.x1 - e.x0, e.z1 - e.z0) * IN * 0.5 + e.h * IN + 8;
     this.world.fitShadow(c, r);
   }
@@ -459,10 +493,11 @@ class App {
   loadSlot(s) {
     const apply = () => {
       if (s.json) { this.loadJSON(s.json, s.modified !== false); this.reveal(); this.pendingReveal = false; }
+      else if (s.plan === 'mars') this.createMars();
       else if (s.plan === 'frame') { this.createTeaHouse(s.seed); this.reveal(); this.pendingReveal = false; }
       else this.generateSeed(s.seed, { plan: s.plan || 'random' }); // seeds saved before layouts existed were random buildings
     };
-    if (this.state === 'menu') this.startDive(() => { if (s.json) this.loadJSON(s.json, s.modified !== false); else if (s.plan === 'frame') this.createTeaHouse(s.seed); else this.generateSeed(s.seed, { deferReveal: true, plan: s.plan || 'random' }); });
+    if (this.state === 'menu') this.startDive(() => { if (s.json) this.loadJSON(s.json, s.modified !== false); else if (s.plan === 'mars') this.createMars(); else if (s.plan === 'frame') this.createTeaHouse(s.seed); else this.generateSeed(s.seed, { deferReveal: true, plan: s.plan || 'random' }); });
     else { apply(); this.flyTo(); }
   }
   deleteSlot(id) { localStorage.setItem('mrd.saves', JSON.stringify(this.loadSaves().filter((s) => s.id !== id))); audio.play('remove', { volume: 0.4 }); }
@@ -471,7 +506,9 @@ class App {
   focusSelection() {
     const b = this.tools.focusBox();
     if (!b) return this.frameBuild();
-    const c = b.getCenter(new THREE.Vector3()).multiplyScalar(IN);
+    const c = b.getCenter(new THREE.Vector3());
+    if (b.f) [c.x, c.z] = b.f.out(c.x, c.z);
+    c.multiplyScalar(IN);
     this.camFly = null;
     this.focused = true;
     this.controls.frame(c, Math.max(0.25, b.getSize(new THREE.Vector3()).length() * 0.5 * IN), true);
@@ -552,7 +589,7 @@ class App {
     if (replace) removeBuilding(d, replace);
     const first = !d.cells.size, { name, cells } = addBuilding(d, seed, plan, spot);
     if (first) { d.seed = seed; d.plan = plan; }
-    const b = boxOf(d, cells), cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
+    const b = boxOf(d, cells), { x: cx, z: cz } = middleOf(b);
     this.version++;
     this.reveal({ x: cx, z: cz });
     this.mural.rebuild();
@@ -574,7 +611,7 @@ class App {
     if (!done) { d.undoStack.pop(); this.toast(`No room for ${sizeName(w, len)} here. Move the building first.`); audio.play('error', { volume: 0.4 }); return null; }
     this.tools.selected = null;
     this.version++;
-    const b = boxOf(d, done.cells), at = { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 };
+    const at = middleOf(boxOf(d, done.cells));
     this.edited('bays', { noCheckpoint: true });
     this.decor.puff(new THREE.Vector3(at.x * IN, 0.1, at.z * IN), 14, '#c98a62', 2.6);
     this.toast(`Now ${sizeName(w, len)}${done.lost ? `. ${done.lost} thing${done.lost > 1 ? 's' : ''} had no room; Ctrl+Z brings ${done.lost > 1 ? 'them' : 'it'} back` : ''}`);
@@ -584,7 +621,7 @@ class App {
   /** New furniture in one room; the building around it stays. */
   redesignRoom(cells, seed, rooms) {
     this.design.checkpoint();
-    const missing = redesignRoom(this.design, cells, seed, rooms);
+    const d = this.design, missing = straightened(d, buildingAt(d, cells[0].i, cells[0].j), () => redesignRoom(d, cells, seed, rooms));
     this.edited('prop', { noCheckpoint: true });
     if (missing.length) this.toast(`No space left for: ${missing.map((m) => ROOMS.find((r) => r[0] === m)[1].toLowerCase()).join(', ')}`);
     audio.play('confirm', { volume: 0.45 });
@@ -619,11 +656,13 @@ class App {
 
   makeGrid() {
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uPX: { value: 99 * IN }, uPZ: { value: 48 * IN }, uRack: { value: 0 }, uAt: { value: new THREE.Vector2() }, uCursor: { value: new THREE.Vector3() }, uAlpha: { value: 0 } },
+      uniforms: { uPX: { value: 99 * IN }, uPZ: { value: 48 * IN }, uRack: { value: 0 }, uAt: { value: new THREE.Vector2() }, uTurn: { value: 0 }, uCursor: { value: new THREE.Vector3() }, uAlpha: { value: 0 } },
       vertexShader: `varying vec3 vW; void main(){ vec4 w = modelMatrix * vec4(position,1.0); vW = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
-      fragmentShader: `uniform float uPX; uniform float uPZ; uniform float uRack; uniform vec2 uAt; uniform vec3 uCursor; uniform float uAlpha; varying vec3 vW;
+      fragmentShader: `uniform float uPX; uniform float uPZ; uniform float uRack; uniform vec2 uAt; uniform float uTurn; uniform vec3 uCursor; uniform float uAlpha; varying vec3 vW;
         void main(){
-          vec2 p = vW.xz - uAt;
+          vec2 q = vW.xz - uAt;
+          float c = cos(uTurn), s = sin(uTurn);
+          vec2 p = vec2(q.x * c - q.y * s, q.x * s + q.y * c);
           vec2 g = vec2(p.x / uPX, p.y / uPZ);
           vec2 f = abs(fract(g - 0.5) - 0.5) / fwidth(g);
           if (uRack > 0.0) { float gz = (p.y - uRack) / uPZ; f.y = min(f.y, abs(fract(gz - 0.5) - 0.5) / fwidth(gz)); }
@@ -812,7 +851,8 @@ class App {
     const gp = this.tools.ground && this.state === 'build' ? this.tools.ground() : null;
     const row = gt && gp ? bayAt(this.design, gp.x, gp.z).j : this._gridRow || 0, own = plotAt(this.design, bandOf(row)); // the grid of the building it is near
     this._gridRow = row;
-    gu.uPX.value = pitchOf(this.design) * IN; gu.uPZ.value = (this.design.depth + gapOf(this.design, row)) * IN; gu.uAt.value.set(own.x * IN, own.z * IN);
+    gu.uPX.value = pitchOf(this.design) * IN; gu.uPZ.value = (this.design.depth + gapOf(this.design, row)) * IN; const gf = frameOf(this.design, row), [ox, oz] = gf.out(own.x, lineZ(this.design, isRack(this.design, row) ? row : row - 1));
+    gu.uAt.value.set(ox * IN, oz * IN); gu.uTurn.value = gf.a;
     gu.uRack.value = isTea(this.design) ? (this.design.depth - POST) * IN : 0;
     if (gp) gu.uCursor.value.copy(gp).multiplyScalar(IN);
     this.grid.visible = gu.uAlpha.value > 0.01;
@@ -824,7 +864,8 @@ class App {
     this.mural.update();
 
     this.overlay.begin();
-    if (this.state === 'build' && !this.walk) this.tools.frame(this.overlay);
+    this.compass.update();
+    if (this.state === 'build' && !this.walk) { this.tools.frame(this.overlay); this.namePlaces(); }
     else if (this.walk) this.walk.frame(this.overlay);
     else this.ui.tag(null);
     this.overlay.end(this.camera, innerWidth, innerHeight);
@@ -833,6 +874,14 @@ class App {
     this.post.update(this.world, this.camera, exposure);
     this.post.render(dt);
     this.drawFx(dt);
+  }
+
+  /** From high up, the places of the camp carry their names. */
+  namePlaces() {
+    if (!this.design.site || this.camera.position.y < 24) return;
+    this.overlay.at();
+    let pod = false;
+    for (const p of this.design.props) if (['trailer', 'chiba', 'workshop', 'dome', 'eagle'].includes(p.type) || (p.type === 'pod' && !pod && (pod = true))) this.overlay.label(new THREE.Vector3(p.x, p.type === 'trailer' ? 130 : KINDS[p.type].h(p) + 14, p.z), p.type === 'pod' ? 'Pods' : kindName(p), 'place');
   }
 
   // ------------------------------------------------------------------ 2D VFX (warp streaks, heat, flash)

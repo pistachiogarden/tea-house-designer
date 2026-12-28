@@ -7,9 +7,13 @@ A cozy 3D designer for buildings made from teardrop pallet racks and uncut 4×8 
 - Land on Mars, click the ground and put up a whole building, or start from a single rack bay.
 - Click a floor, wall, rack or ceiling to add what fits there: furniture, fabric, lights, paint.
 - Size a structure in 12′ steps one way and 8′ steps the other, from 12′ × 16′ to 48′ × 40′. Resizing keeps what is inside.
-- Move a whole structure anywhere on the map, with everything in it.
+- Move a whole structure anywhere on the map, with everything in it, and scroll to turn it in 15° steps.
+- Extend a structure in whole 8′ sections, 12′ along the beams, floor and ceiling included: click an upright, cross brace or floor beam on its edge.
+- Stand a frame right against the Mesa: near its walls it snaps flush, its floor can be raised level with the door, and canvas closes the gap to the roof.
 - Redesign a building, or just one of its rooms.
 - Park the Mesa, a 33′ 6″ travel trailer built from its real floorplan, beside your buildings: take its roof off, walk in, sit down.
+- Or choose Build on Mars and add to the camp as it stands: Chiba with its hang room and hall of screens, the Mesa, the Eagle, the trailers, the pods, the Thunderdome and the Doom Department of Makers. Furnish Chiba's floors, or put your own building beside it.
+- A compass in the corner always shows north. Click it to face that way.
 - Walk around inside in first person, sit on the couches and open the doors.
 - Export a spec sheet and a materials list, or share your exact design as a code or a file.
 

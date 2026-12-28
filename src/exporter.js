@@ -1,5 +1,7 @@
 import { POST, levelTop, ftIn, SHEET_L, SHEET_W, HOLE_PITCH } from './config.js';
 import { PROP_TYPES } from './furniture.js';
+import { isSite } from './site.js';
+import { cellAtPoint } from './layout.js';
 import { listBuildings, boxOf } from './buildings.js';
 import { isTea, isRack, gapOf, frontZ, backZ, teaDeckSheets, teaJoists, clothSpot } from './layout.js';
 
@@ -57,7 +59,7 @@ export function computeSpecs(d) {
   }
   specs.plywood = specs.decks + Math.ceil(specs.halves / 2) + specs.wallSheets + specs.doors;
   specs.screws = specs.decks * 24 + specs.wallSheets * 16 + specs.windows * 12;
-  for (const p of d.props) specs.props[p.type] = (specs.props[p.type] || 0) + 1;
+  for (const p of d.props) if (!d.site || (!isSite(p) && cellAtPoint(d, p.x, p.z))) specs.props[p.type] = (specs.props[p.type] || 0) + 1;
   for (const s of d.strings) {
     const len = Math.hypot(s.a[0] - s.b[0], s.a[1] - s.b[1], s.a[2] - s.b[2]);
     specs.stringFt += len / 12;
@@ -81,7 +83,7 @@ export function computeSpecs(d) {
 }
 
 /** Outside size and rack spacing of every building that has more than one rack. */
-const buildingSizes = (d) => (isTea(d) ? listBuildings(d).filter((c) => c.some((q) => !isRack(d, q.j))).map((c) => { const b = boxOf(d, c); return { size: `${ftIn(b.x1 - b.x0)} × ${ftIn(b.z1 - b.z0)}`, gap: gapOf(d, c[0].j) }; }) : []);
+const buildingSizes = (d) => (isTea(d) ? listBuildings(d).filter((c) => c.some((q) => !isRack(d, q.j))).map((c) => { const b = boxOf(d, c); return { size: `${ftIn(b.x1 - b.x0)} × ${ftIn(b.z1 - b.z0)}`, gap: [...new Set(c.filter((q) => !isRack(d, q.j)).map((q) => gapOf(d, q.j)))].sort((p, q) => p - q).join('" and ') }; }) : []);
 
 export function specsMarkdown(d, extra = {}) {
   const s = computeSpecs(d);
@@ -141,7 +143,7 @@ export function specsCSV(d) {
   for (const [h, n] of Object.entries(s.frames)) rows.push([`Upright frame ${h}in x ${d.depth}in`, n, 'ea', '2 uprights + bracing']);
   rows.push([`Step beam ${d.span}in`, s.beams, 'ea', '']);
   if (s.joists) rows.push(['2x4 joists', s.joists, 'ea', 'placeholder size - have spans checked']);
-  for (const b of buildingSizes(d)) rows.push(['Gap between racks', b.gap, 'in', `building ${b.size}`]);
+  for (const b of buildingSizes(d)) rows.push(['Gap between racks', b.gap.replace(/" and /g, ' / '), 'in', `building ${b.size}`]);
   rows.push(['Beam safety pins', s.pins, 'ea', '']);
   rows.push(['Anchor bolts', s.anchors, 'ea', '']);
   rows.push(['Plywood 4x8 3/4in', s.plywood, 'sheet', `${s.decks} decks / ${s.wallSheets} walls / ${s.doors} doors${s.halves ? ` / ${Math.ceil(s.halves / 2)} to cut in half` : ''}`]);
