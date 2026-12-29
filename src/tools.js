@@ -918,7 +918,7 @@ export class ToolController {
     return { ...s, y: top + PLY_T, kind: s.kind === 'floor' ? 'floor' : top - levelTop(s.cell.levels[0].hole) > 66 ? 'roof' : 'shelf' };
   }
   /** Put an item from the wheel where the click was: in the room, clear of other things, facing the camera. */
-  putDown(id, spot) {
+  putDown(id, spot, like = null) {
     const d = this.d, S = this.app.settings, { cell } = spot;
     if (id === 'string') { // the click was its first end
       this.sub.lights = 'string'; this.app.selectTool('lights');
@@ -961,18 +961,63 @@ export class ToolController {
     const free = (p) => flat(type) || !d.props.some((q) => { if (flat(q.type) || !PROP_TYPES[q.type] || Math.abs(q.y - spot.y) > 6) return false; const [qx, qz] = size(q.type, (q.rot || 0) - F.a), at = own(q.x, q.z); return Math.abs(at.x - p.x) < hx + qx && Math.abs(at.z - p.z) < hz + qz; });
     const home = fix(spot.x, spot.z);
     let at = home;
-    for (let r = 6; !free(at) && r <= 60; r += 6) for (let a = 0; a < 16; a++) { const p = fix(spot.x + Math.cos(a * Math.PI / 8) * r, spot.z + Math.sin(a * Math.PI / 8) * r); if (free(p)) { at = p; break; } }
+    for (let r = 6; !free(at) && r <= (like ? 168 : 60); r += 6) for (let a = 0; a < 16; a++) { const p = fix(spot.x + Math.cos(a * Math.PI / 8) * r, spot.z + Math.sin(a * Math.PI / 8) * r); if (free(p)) { at = p; break; } }
     if (!free(at)) at = home; // a full room: right where the click was
     { const [x, z] = F.out(at.x, at.z); at = { x, z }; }
-    if (type === 'trailer') { at = trailerSpot(d, spot.x, spot.z, rot); if (!at) { this.refuseFire(type); return; } }
+    if (isSite({ type })) { at = trailerSpot(d, ...F.out(spot.x, spot.z), rot, { type, variant: like ? like.variant : 0 }); if (!at) { this.refuseFire(type); return; } }
     if (type === 'firepit' && !fireOk(d, at.x, at.z, spot.y)) { this.refuseFire(); return; }
-    const item = { id: newId(), type, x: at.x, y: spot.y, z: at.z, rot: rot + F.a, color: S.fabric, variant };
+    const item = { id: newId(), type, x: at.x, y: spot.y, z: at.z, rot: rot + F.a, color: KINDS[type] ? null : S.fabric, variant };
+    if (like) Object.assign(item, { color: like.color, variant: like.variant });
     d.checkpoint();
     d.props.push(item);
     this.app.edited('prop', { noCheckpoint: true });
     this.app.audio.play(['couch', 'armchair', 'rug', 'stool', 'floorchair', 'zafu', 'mat'].includes(type) ? 'cloth' : type === 'lamp' || type === 'lantern' ? 'glass' : 'wood', { volume: 0.75 });
     this.app.decor.puff(V(at.x, spot.y, at.z).multiplyScalar(IN), 8, '#d9b48c', 0.9);
     this.selected = { type: 'prop', id: item.id }; // ready to turn, colour or drag
+  }
+
+  // ------------------------------------------------------------------ COPY AND PASTE
+  /** Remember the selected thing, or the one under the mouse. */
+  copyThing() {
+    const app = this.app, sel = this.selected && this.selected.type === 'prop' ? this.selected.id : null, pp = sel ? null : !this.selected && this.pickProp(), it = app.decor.items.get(sel || (pp && pp.id));
+    const no = (msg) => { app.toast(msg); app.audio.play('error', { volume: 0.4 }); return false; };
+    if (!it) return no('Click furniture, a light or a pod first, then press Ctrl+C');
+    const p = it.obj;
+    if (it.kind === 'string') { this.clip = { string: { a: [...p.a], b: [...p.b], sag: p.sag, color: p.color } }; }
+    else {
+      if (isFixed(p) || (p.type === 'trailer' && this.d.site)) return no(`There is only one ${(kindName(p) || 'of these').replace(/^The /, '')}`);
+      const c = cellAtPoint(this.d, p.x, p.z);
+      this.clip = { type: p.type, color: p.color, variant: p.variant || 0, rot: (p.rot || 0) - (c ? frameOf(this.d, c.i).a : 0), from: { x: p.x, y: p.y, z: p.z } };
+    }
+    app.audio.play('click', { volume: 0.5 });
+    app.toast('Copied. Point somewhere and press Ctrl+V');
+    return true;
+  }
+  /** A copy at the mouse, clear of what stands there. Press again for more. `at` places it there instead. */
+  paste(at = null) {
+    const d = this.d, c = this.clip, app = this.app;
+    if (!c) { app.toast('Nothing copied yet. Click something and press Ctrl+C'); return; }
+    app.wheel.close(true);
+    const s = at ? null : this.surface(), p = at || (s && s.p);
+    if (!p || Math.hypot(p.x, p.z) > (d.site ? 4200 : 3000)) { app.toast('Point at a floor or the ground, then press Ctrl+V'); return; }
+    if (c.string) {
+      const { a, b } = c.string, mx = (a[0] + b[0]) / 2, mz = (a[2] + b[2]) / 2;
+      let dx = p.x - mx, dz = p.z - mz;
+      if (Math.hypot(dx, dz) < 12) { dx = 0; dz = 24; }
+      const id = newId();
+      d.checkpoint();
+      d.strings.push({ ...c.string, id, a: [a[0] + dx, a[1], a[2] + dz], b: [b[0] + dx, b[1], b[2] + dz] });
+      app.edited('prop', { noCheckpoint: true });
+      app.audio.play('glass', { volume: 0.6 });
+      this.selected = { type: 'prop', id };
+      return;
+    }
+    if (c.type === 'trailer' && d.site) { app.toast('There is only one Mesa'); return; }
+    const y = Math.max(0, p.y), cell = y > 0.5 || c.type === 'jug' ? cellAtPoint(d, p.x, p.z) : undefined;
+    const lv = cell && cell.levels.filter((l) => l.deck).sort((q, r) => Math.abs(levelTop(q.hole) + PLY_T - y) - Math.abs(levelTop(r.hole) + PLY_T - y))[0];
+    const kind = !lv ? (y > 0.5 ? 'stage' : 'ground') : d.isFloor(cell, lv) ? 'floor' : levelTop(lv.hole) - levelTop(cell.levels[0].hole) > 66 ? 'roof' : 'shelf';
+    if (isSite(c) && kind !== 'ground') { this.refuseFire(c.type); return; }
+    this.putDown(c.type, { kind, x: p.x, y: lv ? levelTop(lv.hole) + PLY_T : y, z: p.z, rot: c.rot, ...(lv && { cell, lv }) }, c);
   }
 
   // ------------------------------------------------------------------ BAYS

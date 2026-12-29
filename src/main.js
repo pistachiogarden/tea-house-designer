@@ -21,7 +21,7 @@ import { Creator } from './creator.js';
 import { catalogWheel, cellOf } from './actions.js';
 import { marsSite, isSite, KINDS, CHIBA, kindName } from './site.js';
 import { Compass } from './compass.js';
-import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt, standHouses, namedBuildings, labelOf, setLabel } from './buildings.js';
+import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt, standHouses, namedBuildings, labelOf, setLabel, growAtCamp } from './buildings.js';
 import { MenuScene } from './menu.js';
 import { audio } from './audio.js';
 import { warmUp } from './warmup.js';
@@ -143,9 +143,9 @@ class App {
     $('#m-create').onclick = () => {
       audio.play('confirm', { volume: 0.6 });
       const seed = randomSeedString();
-      this.startDive(() => this.createTeaHouse(seed));
+      this.startDive(() => this.createEmpty(seed));
     };
-    $('#m-mars').onclick = () => { audio.play('confirm', { volume: 0.6 }); this.startDive(() => this.createMars()); };
+    $('#m-mars').onclick = () => { audio.play('confirm', { volume: 0.6 }); const seed = randomSeedString(); this.startDive(() => this.createMars(seed)); };
     $('#m-load').onclick = () => {
       $('#m-load-panel').classList.toggle('hidden');
       if (!$('#m-seed').value) $('#m-seed').value = randomSeedString();
@@ -160,7 +160,8 @@ class App {
       const seed = $('#m-seed').value.trim();
       if (!seed) return;
       audio.play('confirm', { volume: 0.6 });
-      this.startDive(() => this.generateSeed(seed, { deferReveal: true }));
+      const mars = $('#m-where').value === 'mars';
+      this.startDive(() => this.generateSeed(seed, { deferReveal: true, mars }));
     };
     $('#m-paste').onclick = async () => {
       let code = '';
@@ -191,7 +192,7 @@ class App {
     $('#menu').classList.remove('hidden', 'leaving');
     const a = localStorage.getItem('mrd.autosave');
     $('#m-continue').classList.toggle('hidden', !a);
-    if (a) { try { const d = JSON.parse(a); $('#m-continue-sub').textContent = `seed ${d.seed || '—'}${d.modified ? ' · edited' : ''} · ${new Date(d.time).toLocaleDateString()}`; } catch (e) { /* ignore */ } }
+    if (a) { try { const d = JSON.parse(a); $('#m-continue-sub').textContent = `${/"w":"mars"/.test(d.json) ? 'Mars' : 'empty site'} · seed ${d.seed || '—'}${d.modified ? ' · edited' : ''} · ${new Date(d.time).toLocaleDateString()}`; } catch (e) { /* ignore */ } }
   }
 
   startDive(onSwap) {
@@ -291,7 +292,18 @@ class App {
   }
   randomSeed() { return randomSeedString(); }
 
-  /** New projects start as two frames, 24 × 24 and 12 × 24, with the Mesa beside them. */
+  /** Open ground: nothing stands there yet. */
+  createEmpty(seed) {
+    const d = this.design;
+    buildTeaHouse(d); d.clear(); // for its rack sizes only
+    d.site = ''; d.seed = seed; d.plan = 'empty'; d.name = '';
+    d.undoStack.length = 0;
+    this.layGround(seed);
+    this.modified = false; this.pendingReveal = false;
+    try { localStorage.setItem('mrd.mesa', '1'); localStorage.setItem('mrd.annex', '1'); } catch (e) { /* private mode */ } // nothing is to be added later either
+    d.emit('load');
+  }
+  /** Projects used to start as two frames, 24 × 24 and 12 × 24, with the Mesa beside them. */
   createTeaHouse(seed) {
     this.design.site = '';
     buildTeaHouse(this.design);
@@ -305,14 +317,17 @@ class App {
     this.design.emit('load');
   }
   /** Or on top of what stands at Mars right now, see site.js. */
-  createMars() {
+  createMars(seed = 'mars', grow = '') {
     const d = this.design;
     buildTeaHouse(d); // for its rack sizes only
     this.layCamp();
-    d.seed = 'mars'; d.plan = 'mars'; d.name = '';
-    d.undoStack.length = 0;
+    d.seed = seed; d.plan = grow || 'mars'; d.name = '';
+    const arch = grow && growAtCamp(d, seed, grow);
+    if (!grow) d.undoStack.length = 0;
+    this.layGround(seed);
     this.modified = false; this.pendingReveal = false;
     d.emit('load');
+    return arch;
   }
   layCamp() {
     const d = this.design, { props, strings } = marsSite();
@@ -347,8 +362,14 @@ class App {
     this.toast('Emptied the rooms. Ctrl+Z brings it back'); audio.play('remove', { volume: 0.5 });
   }
   /** Build a seed. `plan` is what to make: a tea house layout or a random building (see PLANS in generator.js). */
-  generateSeed(seed, { deferReveal = false, plan = this.fullPlan() } = {}) {
+  generateSeed(seed, { deferReveal = false, plan = this.fullPlan(), mars = !!this.design.site } = {}) {
     if (this.state === 'build' && (this.design.cells.size || this.design.site)) this.design.checkpoint();
+    if (mars) {
+      const { rooms } = this.settings, arch = this.createMars(seed, plan.startsWith('tea:') ? plan : `tea:any+${[...rooms].join(',')}`);
+      this.toast(`${seed}: ${arch || 'the camp as it stands'}`);
+      audio.play('confirm', { volume: 0.5 });
+      return;
+    }
     this.design.name = ''; this.design.site = '';
     const arch = generate(this.design, seed, plan); // emits 'load'
     if (parkTrailer(this.design)) this.afterLoad();
@@ -497,9 +518,9 @@ class App {
       if (s.json) { this.loadJSON(s.json, s.modified !== false); this.reveal(); this.pendingReveal = false; }
       else if (s.plan === 'mars') this.createMars();
       else if (s.plan === 'frame') { this.createTeaHouse(s.seed); this.reveal(); this.pendingReveal = false; }
-      else this.generateSeed(s.seed, { plan: s.plan || 'random' }); // seeds saved before layouts existed were random buildings
+      else this.generateSeed(s.seed, { plan: s.plan || 'random', mars: false }); // seeds saved before layouts existed were random buildings
     };
-    if (this.state === 'menu') this.startDive(() => { if (s.json) this.loadJSON(s.json, s.modified !== false); else if (s.plan === 'mars') this.createMars(); else if (s.plan === 'frame') this.createTeaHouse(s.seed); else this.generateSeed(s.seed, { deferReveal: true, plan: s.plan || 'random' }); });
+    if (this.state === 'menu') this.startDive(() => { if (s.json) this.loadJSON(s.json, s.modified !== false); else if (s.plan === 'mars') this.createMars(); else if (s.plan === 'frame') this.createTeaHouse(s.seed); else this.generateSeed(s.seed, { deferReveal: true, plan: s.plan || 'random', mars: false }); });
     else { apply(); this.flyTo(); }
   }
   deleteSlot(id) { localStorage.setItem('mrd.saves', JSON.stringify(this.loadSaves().filter((s) => s.id !== id))); audio.play('remove', { volume: 0.4 }); }
@@ -548,7 +569,7 @@ class App {
     try { if (m) json = await decodeDesign(m[0]); else if (text.startsWith('{')) { const q = JSON.parse(text); json = JSON.stringify(q.design || q); } if (json && !Array.isArray(JSON.parse(json).c)) throw new Error('not a design'); } catch (e) { json = null; if (m || text.startsWith('{')) { this.toast('That code is incomplete or damaged. Copy the whole text and try again.'); audio.play('error', { volume: 0.4 }); return false; } }
     if (!json) {
       if (!text || text.length > 40 || /[\n{}<>]/.test(text)) { this.toast('That is not a share code or a seed.'); audio.play('error', { volume: 0.4 }); return false; }
-      if (this.state === 'menu') this.startDive(() => this.generateSeed(text, { deferReveal: true })); else { this.generateSeed(text); this.flyTo(); }
+      if (this.state === 'menu') this.startDive(() => this.generateSeed(text, { deferReveal: true, mars: $('#m-where').value === 'mars' })); else { this.generateSeed(text); this.flyTo(); }
       return true;
     }
     if (this.state === 'menu') this.startDive(() => this.loadJSON(json, true));
@@ -737,6 +758,13 @@ class App {
       if (this.state !== 'build') return;
       if ((e.ctrlKey || e.metaKey) && k === 'z') { e.preventDefault(); e.shiftKey ? this.redo() : this.undo(); return; }
       if ((e.ctrlKey || e.metaKey) && k === 'y') { e.preventDefault(); this.redo(); return; }
+      if ((e.ctrlKey || e.metaKey) && (k === 'c' || k === 'v')) {
+        if (String(getSelection())) return; // copying text from a panel
+        e.preventDefault();
+        if (this.creator.isOpen || this.tools.moving || this.tools.carry) return;
+        if (k === 'c') this.tools.copyThing(); else this.tools.paste();
+        return;
+      }
       if (k === 'escape') {
         // one step back at a time; with nothing left to close, Esc opens the settings in the middle of the screen
         if (this.wheel.isOpen) this.wheel.close();
@@ -886,7 +914,8 @@ class App {
     for (const { name, box } of namedBuildings(this.design)) { const { x, z } = middleOf(box); this.overlay.label(new THREE.Vector3(x, box.h + 20, z), name, 'place'); }
     if (!this.design.site || this.camera.position.y < 24) return;
     let pod = false;
-    for (const p of this.design.props) if (['trailer', 'chiba', 'workshop', 'dome', 'eagle'].includes(p.type) || (p.type === 'pod' && !pod && (pod = true))) this.overlay.label(new THREE.Vector3(p.x, p.type === 'trailer' ? 130 : KINDS[p.type].h(p) + 14, p.z), p.type === 'pod' ? 'Pods' : kindName(p), 'place');
+    for (const p of this.design.props) if (['trailer', 'chiba', 'workshop', 'dome', 'eagle'].includes(p.type) || (p.type === 'pod' && !pod && (pod = true))) this.overlay.label(p.type === 'trailer' ? new THREE.Vector3(p.x - Math.sin(p.rot) * 150, 130, p.z - Math.cos(p.rot) * 150) : new THREE.Vector3(p.x, KINDS[p.type].h(p) + 14, p.z), // the Mesa's over its nose, clear of the Clubhouse's
+      p.type === 'pod' ? 'Pods' : kindName(p), 'place');
   }
 
   // ------------------------------------------------------------------ 2D VFX (warp streaks, heat, flash)

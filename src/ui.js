@@ -171,7 +171,7 @@ export class UI {
       </div></details>
       <details><summary>${icon('empty', 19)}<span>Clear</span>${icon('chevron', 18)}</summary><div>${line('empty', 'empty', 'Empty the rooms', 'Keeps the buildings')}${line('clear', 'trash', 'Clear everything', 'Back to bare ground')}</div></details>
       <details><summary>${icon('keys', 19)}<span>Controls</span>${icon('chevron', 18)}</summary><div class="keys">
-        <kbd>Click</kbd><span>add things to what you point at</span><kbd>Drag</kbd><span>rotate, or move what you grab</span><kbd>Right-drag</kbd><span>look around</span><kbd>Middle-drag</kbd><span>pan</span><kbd>Scroll</kbd><span>zoom</span><kbd>W A S D</kbd><span>move</span><kbd>F</kbd><span>focus</span><kbd>Home</kbd><span>show everything</span><kbd>Scroll</kbd><span>turn the item you hold</span><kbd>R</kbd><span>rotate item</span><kbd>Del</kbd><span>remove</span><kbd>V</kbd><span>walk inside</span><kbd>Ctrl Z</kbd><span>undo</span></div></details>
+        <kbd>Click</kbd><span>add things to what you point at</span><kbd>Drag</kbd><span>rotate, or move what you grab</span><kbd>Right-drag</kbd><span>look around</span><kbd>Middle-drag</kbd><span>pan</span><kbd>Scroll</kbd><span>zoom</span><kbd>W A S D</kbd><span>move</span><kbd>F</kbd><span>focus</span><kbd>Home</kbd><span>show everything</span><kbd>Ctrl+C</kbd><span>copy furniture, a light or a pod</span><kbd>Ctrl+V</kbd><span>put a copy where you point</span><kbd>Scroll</kbd><span>turn the item you hold</span><kbd>R</kbd><span>rotate item</span><kbd>Del</kbd><span>remove</span><kbd>V</kbd><span>walk inside</span><kbd>Ctrl Z</kbd><span>undo</span></div></details>
     </div>`;
     const all = [...el.querySelectorAll('details')];
     for (const d of all) d.querySelector('summary').onclick = () => { this.snd(d.open ? 'close' : 'open', 0.3); if (!d.open) all.forEach((o) => { if (o !== d) o.open = false; }); };
@@ -261,7 +261,7 @@ export class UI {
     for (const s of saves) {
       const row = document.createElement('div');
       row.className = 'save';
-      row.innerHTML = `<button class="open">${s.thumb ? `<img src="${s.thumb}" alt="">` : '<i></i>'}<span><b>${esc(s.name.replace(/ ✎/, ''))}</b><small>${new Date(s.time).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small></span></button><button class="ib" title="Delete">${icon('trash', 17)}</button>`;
+      row.innerHTML = `<button class="open">${s.thumb ? `<img src="${s.thumb}" alt="">` : '<i></i>'}<span><b>${esc(s.name.replace(/ ✎/, ''))}</b><small>${/"w":"mars"/.test(s.json || '') ? 'Mars' : 'Empty site'} · ${new Date(s.time).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</small></span></button><button class="ib" title="Delete">${icon('trash', 17)}</button>`;
       row.querySelector('.open').onclick = () => { this.toggleSettings(false); this.app.loadSlot(s); };
       row.querySelector('.ib').onclick = (e) => { // the first click asks, the second deletes
         const b = e.currentTarget;

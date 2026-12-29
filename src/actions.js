@@ -28,7 +28,7 @@ export function currentItem(tools) {
   for (const c of CATALOG) for (const it of c.items) { const [id, name, tool = 'furnish', s = id] = it; if (tool === tools.tool && (!s || s === sub)) return { id, name }; }
   return null;
 }
-export const catalogWheel = (app) => CATALOG.map((c) => ({ id: c.id, label: c.name, icon: c.icon, children: c.items.map((it) => ({ id: it[0], label: it[1], thumb: it[0], run: () => addItem(app, it) })) }));
+export const catalogWheel = (app) => CATALOG.map((c) => ({ id: c.id, label: c.name, icon: c.icon, children: c.items.filter((it) => it[0] !== 'trailer' || !app.design.site).map((it) => ({ id: it[0], label: it[1], thumb: it[0], run: () => addItem(app, it) })) }));
 
 /**
  * What a left click on plywood or on the rack offers: only things that make sense on that surface.
@@ -63,7 +63,7 @@ export function surfaceWheel(app, spot) {
   const items = Array.isArray(fits)
     ? fits.map((id) => entry(CATALOG.flatMap((c) => c.items).find((it) => it[0] === id)))
     : CATALOG.filter((c) => fits[c.id]).map((c) => ({ id: c.id, label: c.id === 'fabric' ? 'Rugs and mats' : c.name, icon: c.id === 'fabric' ? 'rug' : c.icon, children: c.items.filter((it) => fits[c.id] === true || (fits[c.id].includes(it[0]) && (it[0] !== 'firepit' || fireOk(app.design, spot.x, spot.z)))).map(entry) }));
-  if (spot.kind === 'ground') items.unshift({ id: 'whole', label: 'Whole building', icon: 'building', run: () => app.creator.open({ at: spot }) }, { id: 'rack', label: 'Rack bay', icon: 'rack', run: () => addItem(app, ['rack', '', 'bays', 'add']) }, { id: 'trailer', label: 'The Mesa trailer', icon: 'trailer', run: () => app.tools.putDown('trailer', spot) });
+  if (spot.kind === 'ground') items.unshift({ id: 'whole', label: 'Whole building', icon: 'building', run: () => app.creator.open({ at: spot }) }, { id: 'rack', label: 'Rack bay', icon: 'rack', run: () => addItem(app, ['rack', '', 'bays', 'add']) }, ...(app.design.site ? [{ id: 'pod', label: 'Pod', icon: 'pod', run: () => app.tools.putDown('pod', spot) }] : [{ id: 'trailer', label: 'The Mesa trailer', icon: 'trailer', run: () => app.tools.putDown('trailer', spot) }]));
   if (spot.kind === 'rack') {
     const more = extendItems(app, spot.thing);
     if (more.length) return { title: 'Extend', items: [{ id: 'extend', label: 'Extend building', icon: 'extend', children: more }, ...items], at: 0 };
@@ -143,7 +143,8 @@ export function actionsFor(app, t) {
     if (STYLES[p.type]) out.push({ id: 'style', label: p.type === 'couch' ? 'Shape' : isSite(p) ? 'Roof' : 'Style', icon: 'style', children: STYLES[p.type].map(([v, n]) => ({ id: v, label: n, on: (p.variant || (p.type === 'stairs' ? 96 : 0)) === v, run: () => (p.type === 'couch' && v === ((p.variant || 0) + 1) % 4 ? T.evolveCouch(p.id) : set({ variant: v }, 'pop')) })) });
     if (isFixed(p)) return out; // Chiba, the workshop and the dome stay where they are
     out.push({ id: 'rotate', label: 'Rotate', icon: 'rotate', key: 'R', stay: true, run: () => T.turnProp(p.id, 1) });
-    if (!KINDS[p.type]) out.push({ id: 'copy', label: 'Place another', icon: 'copy', run: () => {
+    if (KINDS[p.type]) out.push({ id: 'copy', label: 'Place another', icon: 'copy', run: () => { if (T.copyThing()) T.paste(p); } });
+    else if (p.type !== 'trailer' || !d.site) out.push({ id: 'copy', label: 'Place another', icon: 'copy', run: () => {
       const s = app.settings;
       if (p.color) s.fabric = p.color;
       const k = { chair: 'chairStyle', couch: 'couchShape', rug: 'rugStyle', stairs: 'stairRise' }[p.type]; if (k) s[k] = p.variant || (k === 'stairRise' ? 96 : 0);

@@ -42,12 +42,13 @@
         <div class="menu-sub">Build from uncut 4×8 plywood and teardrop pallet racks, the Mars College way.</div>
         <div class="menu-buttons">
           <button class="menu-btn hidden" id="m-continue"><b>Continue</b><span id="m-continue-sub">your last build</span></button>
-          <button class="menu-btn primary" id="m-create"><b>Create</b><span>start from the 24′ tea house frame</span></button>
-          <button class="menu-btn" id="m-mars"><b>Build on Mars</b><span>add to the camp as it stands now: Chiba, the Mesa, the Eagle, the pods</span></button>
-          <button class="menu-btn" id="m-load"><b>Load Seed</b><span>grow a furnished tea house from a seed</span></button>
+          <button class="menu-btn primary" id="m-mars"><b>Build on Mars</b><span>add to the camp as it stands now: Chiba, the Mesa, the Dojo, the pods</span></button>
+          <button class="menu-btn" id="m-create"><b>Build Empty</b><span>open ground, nothing on it yet</span></button>
+          <button class="menu-btn" id="m-load"><b>Seeds &amp; Saves</b><span>grow a furnished tea house from a seed, or open a saved build</span></button>
         </div>
         <div id="m-load-panel" class="menu-panel hidden">
           <div class="row"><input id="m-seed" spellcheck="false" placeholder="type a seed, e.g. dusty-mesa-4821" /><button class="icon-btn" id="m-dice" title="Random seed"></button></div>
+          <div class="row"><select id="m-where" title="Where it stands"><option value="mars">On Mars, in the camp</option><option value="">On an empty site</option></select></div>
           <div class="row"><select id="m-plan" title="What to make"></select></div>
           <div id="m-rooms" class="rooms"></div>
           <div class="menu-note">The same seed always grows the same site and starter build. To send your own changes to someone, use Share in Settings.</div>

@@ -4,8 +4,8 @@ import { TRAILER_W, TRAILER_D } from './config.js';
 import { DEPTHS_FT } from './teaGenerator.js';
 import { isTea, pitchOf, lineX, lineZ, rowRange, gapOf, buildTeaHouse, BAND, bandOf, plotAt, frameOf, turned, turnedBy, TURN } from './layout.js';
 import { standBuilding, moveKey } from './resize.js';
-import { trailerParts } from './dock.js';
-import { KINDS, isSite, kindName, MIDDLE, HOUSES } from './site.js';
+import { trailerParts, dockShift, raiseFloor, DOOR_HOLE } from './dock.js';
+import { KINDS, isSite, kindName, MIDDLE, HOUSES, PLOT } from './site.js';
 
 /**
  * Several buildings in one design. A building is a group of bays that touch, and each can stand on a rack grid of its own
@@ -119,8 +119,8 @@ export function trailerOk(d, p) {
   return !d.props.some((q) => q !== p && q.id !== p.id && ((q.type === 'trailer' && p.type === 'trailer' && touch(r, trailerRect(q), 12)) || (q.type === 'firepit' && touch(r, { x0: q.x, x1: q.x, z0: q.z, z1: q.z }, FIRE_GAP))));
 }
 /** The nearest open ground to a point, or null. */
-export function trailerSpot(d, x, z, rot) {
-  for (let r = 0; r <= 720; r += 24) for (let a = 0; a < (r ? 24 : 1); a++) { const p = { type: 'trailer', x: Math.round((x + Math.cos((a * Math.PI) / 12) * r) / 6) * 6, y: 0, z: Math.round((z + Math.sin((a * Math.PI) / 12) * r) / 6) * 6, rot }; if (trailerOk(d, p)) return p; }
+export function trailerSpot(d, x, z, rot, like = {}) {
+  for (let r = 0; r <= 720; r += 24) for (let a = 0; a < (r ? 24 : 1); a++) { const p = { type: 'trailer', ...like, x: Math.round((x + Math.cos((a * Math.PI) / 12) * r) / 6) * 6, y: 0, z: Math.round((z + Math.sin((a * Math.PI) / 12) * r) / 6) * 6, rot }; if (trailerOk(d, p)) return p; }
   return null;
 }
 /** Would a rack bay here stand in a trailer? */
@@ -285,6 +285,34 @@ export function standHouses(d) {
     moveBuilding(d, cells, 0, 0, -deg / 15);
     setLabel(d, cells, name);
   }
+  standClubhouse(d);
+}
+/** The Clubhouse: 12 × 24 in the corner at the Mesa's kitchen door, its open end to the trailer and its floor level with the door. */
+function standClubhouse(d) {
+  const M = trailers(d)[0];
+  if (!M) return;
+  const t = new Design(), [x, z] = turnedBy(M.x, M.z, M.rot).out(M.x + 208, M.z + 194), r = sizeRect(0, 0, 1, 24);
+  buildTeaHouse(t, 1);
+  const cells = standBuilding(d, t, sizeRect(x - r.x1 / 2, z - r.z1 / 2, 1, 24));
+  moveBuilding(d, cells, 0, 0, M.rot / TURN - 6);
+  const by = dockShift(d, boxOf(d, cells));
+  if (by) moveBuilding(d, cells, ...by);
+  raiseFloor(d, cells, DOOR_HOLE, contentsOf(d, cells));
+  // no sheets in front of the kitchen door
+  const front = Math.max(...cells.map((c) => c.j)) + 1;
+  for (const tier of [0, 1]) d.panels.delete(slotKey('z', cells[0].i, front, 0, tier));
+  // the way in from the yard: the middle sheet at the far end is left out, with steps up to the floor
+  const { i, j } = cells.reduce((a, c) => (c.j < a.j ? c : a)), b = boxOf(d, cells), [sx, sz] = b.f.out((b.x0 + b.x1) / 2, b.z0 - 24);
+  d.panels.delete(slotKey('z', i, j, 1, 0));
+  d.props.push({ id: newId(), type: 'stairs', x: sx, y: 0, z: sz, rot: b.f.a + Math.PI, color: null, variant: 29 });
+  setLabel(d, cells, 'Clubhouse');
+}
+/** Grow a furnished building from a seed on open ground in the camp. Returns its name, or null when there is no room. */
+export function growAtCamp(d, seed, plan) {
+  const t = new Design();
+  generate(t, seed, plan);
+  const { w, len } = shapeOf(t, listBuildings(t)[0]) || { w: 2, len: 24 }, spot = findSpot(d, ...PLOT, w, len);
+  return spot && addBuilding(d, seed, plan, spot).name;
 }
 /** A second structure for a new site: a plain 12 × 24 frame beside the first building, across an 8 ft yard. */
 export function addAnnex(d) {

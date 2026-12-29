@@ -39,6 +39,7 @@ const P = {
   ply: '<path d="m3 13 7-6h11l-7 6zM3 13v2.5h11l7-6V7M14 13v2.5"/>',
   rack: '<path d="M5 3.5v17M19 3.5v17M5 7h14M5 13h14M5 18.5h14"/>',
   wall: '<path d="M5 3.5h14v17H5zM12 3.5v17"/>', style: '<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
+  pod: '<path d="M4.5 8.5h15V19h-15zM3.5 5.5h17v3h-17zM13 19v-7h3.5v7M7 11.5h3v3H7z"/>',
   trailer: '<path d="M3 6.5h14.5a2 2 0 0 1 2 2v8H3zM19.5 16.5h2.5M6 9.5h4v3H6zM13 16.5v-7h3.5v7"/><circle cx="8.5" cy="17" r="2" fill="currentColor"/>',
   sofa: '<path d="M5.5 11V8a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3"/><path d="M3.5 12a1.8 1.8 0 0 1 3.5 0v2.5h10V12a1.8 1.8 0 0 1 3.5 0v6h-17zM6 18v1.8M18 18v1.8"/>',
   shelf: '<path d="M5 3.5h14v17H5zM5 9.2h14M5 14.9h14M8 9V6.5M10.5 9V6M14 14.7v-3h3v3"/>',
