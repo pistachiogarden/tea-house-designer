@@ -1,5 +1,5 @@
 import { RNG } from './rng.js';
-import { holeFromTop, levelTop, PAINTS, FABRICS, CLOTHS, PLY_T } from './config.js';
+import { holeFromTop, levelTop, PAINTS, FABRICS, CLOTHS, PLY_T, JOIST } from './config.js';
 import { newId } from './design.js';
 import { pitchOf, lineX, rowRange, cellAtPoint, faceOrigin, clothSpots, clothSpot } from './layout.js';
 import { MAT_SIZE, MAT_T, PROP_TYPES } from './furniture.js';
@@ -117,7 +117,7 @@ function attempt(d, seed, layout, want, k) {
 
   // ---------- frame: floor, ceiling, shelves ----------
   let deskOff = false;
-  const ceil = rng.weighted([[68, 5], [62, 2], [56, 1]]), split = rng.chance(0.2) ? 56 : ceil;
+  const ceil = rng.weighted([[66, 5], [62, 2], [56, 1]]), split = rng.chance(0.2) ? 56 : ceil;
   const ceilOf = {};
   for (const i of B) ceilOf[i] = i < 0 || width === 1 ? ceil : split;
   if (want && !want.has('desk')) deskOff = true;
@@ -132,7 +132,7 @@ function attempt(d, seed, layout, want, k) {
     if (!rng.chance(0.62)) continue;
     const up = want ? rng.weighted([[30, 7], [36, 2], [42, 3]]) : rng.weighted([[30, 5], [36, 3], [42, 2]]);
     if (deskOff || (want && shelves.length >= width)) continue; // keep the floor free for the rooms that were asked for
-    shelves.push({ i, j, up, hole: holeFromTop(levelTop(0) + up), high: rng.chance(0.45) ? holeFromTop(levelTop(0) + 76) : null });
+    shelves.push({ i, j, up, hole: holeFromTop(levelTop(0) + JOIST + up), high: rng.chance(0.45) ? holeFromTop(levelTop(0) + JOIST + 76) : null });
   }
   for (const j of [...rackRows, ...rackRows.slice(1).map((j) => j - 1)]) for (const i of B) {
     const s = shelves.find((q) => q.i === i && q.j === j);
@@ -202,7 +202,7 @@ export function redesignRoom(d, cells, seed, rooms) {
   const shelves = [], runs = [];
   for (const c of cells) {
     const mid = c.levels.slice(1, -1).find((l) => l.deck && levelTop(l.hole) < 60);
-    if (mid) shelves.push({ i: c.i, j: c.j, hole: mid.hole, up: Math.round((levelTop(mid.hole) - levelTop(c.levels[0].hole)) / 6) * 6 });
+    if (mid) shelves.push({ i: c.i, j: c.j, hole: mid.hole, up: Math.round((levelTop(mid.hole) - levelTop(c.levels[0].hole) - JOIST) / 6) * 6 });
   }
   for (const c of [...cells].sort((p, q) => p.i - q.i || p.j - q.j)) {
     const r = runs[runs.length - 1];
@@ -244,7 +244,7 @@ export function redesignRoom(d, cells, seed, rooms) {
 
 // ---------------------------------------------------------------------------
 function furnish(d, rng, plan, shelves, ceilOf, want, only = null) {
-  const FY = levelTop(0) + PLY_T;
+  const FY = levelTop(0) + JOIST + PLY_T;
   const fabrics = [rng.pick(FABRICS), rng.pick(FABRICS), rng.pick(FABRICS)], cloth = () => rng.pick(fabrics);
   const add = (type, x, z, rot = 0, { y = FY, color = null, variant = 0 } = {}) => d.props.push({ id: newId(), type, x, y, z, rot, color, variant });
   const taken = [];

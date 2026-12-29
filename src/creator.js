@@ -4,7 +4,7 @@ import { ROOMS } from './generator.js';
 import { layoutsFor } from './teaGenerator.js';
 import { dropBuilding } from './actions.js';
 import { WIDTHS, LENGTHS, sizeName, sizeRect, findSpot, boxOf, buildingAt, roomAt, shapeOf, canAdd, middleOf } from './buildings.js';
-import { ftIn, levelTop } from './config.js';
+import { ftIn, levelTop, JOIST } from './config.js';
 import { cellAtPoint, lineX, rowRange, isTea, frameOf } from './layout.js';
 
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
@@ -86,7 +86,7 @@ export class Creator {
   frame(o) {
     if (this.replace && (this.keep || !this.whole)) {
       // the building, or the one room, that will change
-      const d = this.app.design, y = levelTop(0);
+      const d = this.app.design, y = levelTop(0) + JOIST;
       o.at(frameOf(d, this.under[0].i));
       for (const c of this.whole ? this.under : this.room) { const [z0, z1] = rowRange(d, c.j); o.box(V(lineX(d, c.i), y, z0), V(lineX(d, c.i + 1), y + 3, z1), '#ffb27a', 0.22); }
       return;

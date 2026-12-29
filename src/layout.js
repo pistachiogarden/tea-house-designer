@@ -1,4 +1,4 @@
-import { POST, SHEET_L, SHEET_W, PLY_T, BEAM_H, levelTop } from './config.js';
+import { POST, SHEET_L, SHEET_W, PLY_T, BEAM_H, JOIST, levelTop } from './config.js';
 
 /**
  * Two ways of placing racks. All distances are inches.
@@ -148,7 +148,7 @@ export function teaSlots(d, axis, a, b, H) {
   const [cn, cp] = d.faceCells(axis, a, b);
   if (cn && cp) {
     // room divider: whole sheets stand on the floor, open above (a second row would run into the ceiling)
-    const v = Math.max(...[cn, cp].map((c) => Math.max(0, ...c.levels.filter((l) => d.isFloor(c, l)).map((l) => levelTop(l.hole) + PLY_T))));
+    const v = Math.max(...[cn, cp].map((c) => Math.max(0, ...c.levels.filter((l) => d.isFloor(c, l)).map((l) => d.surface(c, l)))));
     const put = (col, u, layer = 0, extra = {}) => slots.push({ col, tier: 0, u, v, w: SHEET_W, h: SHEET_L, layer, orient: 'v', ...extra });
     if (axis === 'x') { put(0, 0); return slots; }
     const L = !!d.faceHeight('z', a - 1, b), R = !!d.faceHeight('z', a + 1, b), n = Math.max(1, Math.floor(d.span / SHEET_W + 1e-6));
@@ -213,13 +213,13 @@ export function teaDeckSheets(d) {
   const decked = (i, j, hole) => {
     const c = d.getCell(i, j);
     const li = c ? c.levels.findIndex((l) => l.hole === hole && l.deck && l.front && l.back) : -1;
-    return li < 0 ? null : { c, li };
+    return li < 0 ? null : { c, li, top: levelTop(hole) + (d.onJoists(c, c.levels[li]) ? JOIST : 0) };
   };
   for (const c of [...d.cells.values()].sort((p, q) => p.i - q.i || p.j - q.j)) for (const lv of c.levels) {
     if (seen.has(`${c.i}|${c.j}|${lv.hole}`) || !decked(c.i, c.j, lv.hole)) continue;
     const rows = [];
-    for (let j = c.j, r; (r = decked(c.i, j, lv.hole)); j++) { rows.push({ j, li: r.li }); seen.add(`${c.i}|${j}|${lv.hole}`); }
-    runs.push({ i: c.i, hole: lv.hole, rows });
+    for (let j = c.j, r; (r = decked(c.i, j, lv.hole)); j++) { rows.push({ j, li: r.li, top: r.top }); seen.add(`${c.i}|${j}|${lv.hole}`); }
+    runs.push({ i: c.i, hole: lv.hole, rows, top: Math.max(...rows.map((r) => r.top)) });
   }
   const out = [];
   for (const r of runs) {
@@ -228,7 +228,7 @@ export function teaDeckSheets(d) {
     if (r.rows.length === 1 && isRack(d, r.rows[0].j) && Math.abs(W - 144) < 0.01) {
       const { j, li } = r.rows[0], z = (z0 + z1) / 2;
       for (const [p, x, w] of [[0, x0 + 48, SHEET_L], [1, x0 + 120, SHEET_W]]) {
-        out.push({ i: r.i, j, li, hole: r.hole, x, z, w, h: SHEET_W, half: w === SHEET_W, layer: 0, top: levelTop(r.hole), key: `deck:${r.i},${j}-1:${r.hole}:${p},0` });
+        out.push({ i: r.i, j, li, hole: r.hole, x, z, w, h: SHEET_W, half: w === SHEET_W, layer: 0, top: r.top, key: `deck:${r.i},${j}-1:${r.hole}:${p},0` });
       }
       continue;
     }
@@ -240,22 +240,28 @@ export function teaDeckSheets(d) {
     for (let q = 0; q < nz; q++) for (let p = 0; p < nx; p++) {
       const x = x0 + (nx > 1 ? p * sx + w / 2 : W / 2), z = z0 + (nz > 1 ? q * sz + h / 2 : L / 2);
       const row = r.rows.find((k) => z < rowRange(d, k.j)[1]) || r.rows[r.rows.length - 1];
-      out.push({ i: r.i, j: row.j, li: row.li, hole: r.hole, x, z, w, h, layer: (lapX ? p % 2 : 0) + (lapZ ? (q % 2) * (lapX ? 2 : 1) : 0), top: levelTop(r.hole), key: `deck:${r.i},${r.rows[0].j}-${r.rows.length}:${r.hole}:${p},${q}` });
+      out.push({ i: r.i, j: row.j, li: row.li, hole: r.hole, x, z, w, h, layer: (lapX ? p % 2 : 0) + (lapZ ? (q % 2) * (lapX ? 2 : 1) : 0), top: r.top, key: `deck:${r.i},${r.rows[0].j}-${r.rows.length}:${r.hole}:${p},${q}` });
     }
   }
   return out;
 }
 export const deckLift = (s) => PLY_T / 2 + s.layer * PLY_T;
 
-/** 2x4 joists at 24" centres under each decked row, spanning post line to post line, flush with the beam tops. */
+/**
+ * 2x4s on edge at 24" centres. Under floors and ceilings they lie across the beams and run on past them, side by side with
+ * the ones of the next row, so they lift the plywood. Under desks and shelves they fit in between, flush with the beams.
+ */
 export function teaJoists(d) {
   const out = [];
   for (const c of d.cells.values()) c.levels.forEach((lv, li) => {
     if (!lv.deck || !lv.front || !lv.back) return;
     const x0 = lineX(d, c.i) + HP, n = Math.round(d.span / 24);
+    const over = d.onJoists(c, lv), side = over && c.j % 2 ? 1.6 : 0;
+    const past = (j) => { const q = d.getCell(c.i, j); return !over ? -0.9 : q && q.levels.some((l) => l.hole === lv.hole && l.deck && l.front && l.back) ? 7 : 1.4; };
+    const z0 = lineZ(d, c.j) - past(c.j - 1), z1 = lineZ(d, c.j + 1) + past(c.j + 1), top = levelTop(lv.hole) + (over ? JOIST : 0);
     for (let k = 0; k <= n; k++) {
-      const x = Math.min(x0 + d.span - 1.25, Math.max(x0 + 1.25, x0 + k * 24));
-      out.push({ i: c.i, j: c.j, li, x, z0: lineZ(d, c.j) + 0.9, z1: lineZ(d, c.j + 1) - 0.9, top: levelTop(lv.hole) });
+      const x = Math.min(x0 + d.span - 1.25, Math.max(x0 + 1.25, x0 + k * 24)) + (k === n ? -side : side);
+      out.push({ i: c.i, j: c.j, li, x, z0, z1, top });
     }
   });
   return out;
@@ -279,7 +285,7 @@ export function buildTeaHouse(d, w = 2) {
 // ---------------------------------------------------------------- fabric
 /** Clear height of a bay: finished floor up to the underside of the first ceiling. */
 function roomHeight(d, c) {
-  const f = c.levels.find((l) => d.isFloor(c, l)), y0 = f ? levelTop(f.hole) + PLY_T : 0;
+  const f = c.levels.find((l) => d.isFloor(c, l)), y0 = f ? d.surface(c, f) : 0;
   const up = c.levels.filter((l) => l.deck && levelTop(l.hole) - BEAM_H - y0 >= 60).map((l) => levelTop(l.hole) - BEAM_H);
   return [y0, up.length ? Math.min(...up) : c.h - 6];
 }

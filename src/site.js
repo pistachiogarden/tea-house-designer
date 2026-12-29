@@ -103,8 +103,12 @@ export function marsSite() {
 /** 24 × 24 tea house frames north and east of the Eagle, as on the camp plan: middle, and degrees clockwise. Racks like any other, so they can be edited. */
 export const HOUSES = [['Colab Communal', ...px(990, 366), -8], ['Dojo', ...px(1090, 373), 9], ['Steeping Space', ...px(1006, 250), 0]].map(([name, x, z, deg]) => ({ name, x, z, deg }));
 /** Open ground east of Chiba, where a building grown from a seed stands. */
-export const PLOT = px(1075, 745);
+export const PLOT = px(1200, 800);
+/** The centre of Mars, on Chiba's long axis just past its east end: middle and radius of the compass circle. */
+export const CENTER = { x: 1080, z: CHIBA[1], r: 600 };
+/** The quadrant north-east of the centre that may stay open: how far it reaches to the east and to the north. */
+export const OPEN_ZONE = { w: 1764, d: 1780 };
 /** What the opening view and the frame button show: the middle of the camp. */
-export const MIDDLE = { x0: px(520, 0)[0], x1: px(1030, 0)[0], z0: px(0, 400)[1], z1: px(0, 1000)[1], h: 176 };
+export const MIDDLE = { x0: px(520, 0)[0], x1: px(1175, 0)[0], z0: px(0, 400)[1], z1: px(0, 1000)[1], h: 176 };
 /** Where you start walking: in front of Chiba's steps, facing them. */
 export const DOORSTEP = { x: CHIBA[0] + 900, z: CHIBA[1] + 20, yaw: Math.PI / 2 };

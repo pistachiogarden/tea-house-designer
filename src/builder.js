@@ -288,11 +288,12 @@ export class StructureBuilder {
         const pop = this.birth(s.key, [s.x, s.top, s.z], 1, s.top);
         this.sheet(A, { kind: 'deck', i: s.i, j: s.j, li: s.li }, s.key, s.x, s.top + deckLift(s), s.z, 'deck', s.w, s.h, this.deckColor(s.key), pop);
       }
-      const tint = new THREE.Color(1.0, 0.93, 0.82);
+      const tint = new THREE.Color(1.5, 1.08, 0.62); // golden pine, so they stand out from the plywood
       for (const q of teaJoists(d)) {
         CUR_F = frameOf(d, q.i);
         const pop = this.birth(`beam:joist:${q.i},${q.j}:${Math.round(q.x)}:${q.top}`, [q.x, q.top, (q.z0 + q.z1) / 2]);
-        const fc = { acc: A.plyFace, uv: uvWorld((p) => 0.2 + (p.x - q.x + p.y - q.top) / 100, (p) => (p.z - q.z0) / (q.z1 - q.z0)) };
+        const g = Math.abs(Math.round(q.x) * 7 + q.j * 13) % 10; // each stick shows another strip of grain, drawn out straight along it
+        const fc = { acc: A.plyFace, uv: uvWorld((p) => 0.07 + g * 0.035 + (p.x - q.x + p.y - q.top) / 70, (p) => g * 0.07 + (p.z - q.z0) / 480) };
         A.plyFace.begin({ kind: 'deck', i: q.i, j: q.j, li: q.li });
         aabb(q.x - 0.75, q.top - 3.5, q.z0, q.x + 0.75, q.top, q.z1, all6(fc), tint, pop);
         A.plyFace.end();

@@ -1,26 +1,35 @@
-/** The compass in the corner. North is -z, up in the drone picture of Mars. A click turns the view to face north. */
-const TAU = Math.PI * 2;
+import * as THREE from 'three';
+
+const TAU = Math.PI * 2, PX = 3; // pixels to a degree on the strip
+const POINTS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+
+/** The compass strip along the top: it slides as the view turns. North is -z, up in the drone picture of Mars. A click turns the view to face north. */
 export class Compass {
   constructor(app) {
     this.app = app;
     const el = (this.el = document.createElement('button'));
     el.id = 'compass'; el.title = 'Compass. Click to face north'; el.setAttribute('aria-label', el.title);
-    const ticks = Array.from({ length: 24 }, (_, i) => `<path d="M50 ${i % 6 ? 6 : 4}v${i % 6 ? 4 : 5}" transform="rotate(${i * 15} 50 50)" opacity="${i % 6 ? 0.4 : 0.9}"/>`).join('');
-    const letters = [['N', 0], ['E', 90], ['S', 180], ['W', 270]].map(([c, a]) => `<g class="cp-l${a ? '' : ' cp-n'}" data-a="${a}"><text y="5">${c}</text></g>`).join('');
-    el.innerHTML = `<svg viewBox="0 0 100 100"><g class="cp-dial"><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round">${ticks}</g><path class="cp-north" d="M50 33 55.5 50H44.5z"/><path class="cp-south" d="M50 67 44.5 50h11z"/></g>${letters}</svg>`;
-    this.dial = el.querySelector('.cp-dial'); this.letters = [...el.querySelectorAll('.cp-l')];
-    el.onclick = () => this.faceNorth();
+    let s = '';
+    for (let a = -180; a <= 540; a += 5) { // once round, and half a turn more at both ends
+      const d = (a + 360) % 360, x = a * PX, name = d % 45 === 0 ? POINTS[d / 45] : '';
+      if (name) s += `<text class="${name === 'N' ? 'cp-n' : name.length === 1 ? 'cp-main' : 'cp-half'}" x="${x}" y="21">${name}</text>`;
+      else if (d % 15 === 0) s += `<text class="cp-num" x="${x}" y="19">${d}</text>`;
+      s += `<path d="M${x} 28v${d % 45 === 0 ? 10 : d % 15 === 0 ? 7 : 4}" opacity="${d % 45 === 0 ? 1 : d % 15 === 0 ? 0.7 : 0.35}"/>`;
+    }
+    el.innerHTML = `<div class="cp-win"><svg viewBox="-200 0 400 42" width="400" height="42"><g class="cp-tape">${s}</g></svg></div><i></i><b></b>`;
+    this.tape = el.querySelector('.cp-tape'); this.read = el.querySelector('b');
+    el.onclick = () => { el.blur(); this.faceNorth(); };
     document.getElementById('set-btn').after(el);
   }
   update() {
     const e = this.app.camera.matrixWorld.elements;
     let x = -e[8], z = -e[10]; // where the camera looks; straight down, the top of the screen counts
     if (Math.hypot(x, z) < 0.05) { x = e[4]; z = e[6]; }
-    const turn = -Math.atan2(x, -z);
-    if (Math.abs(turn - this.turn) < 0.002) return;
-    this.turn = turn;
-    this.dial.setAttribute('transform', `rotate(${((turn * 180) / Math.PI).toFixed(2)} 50 50)`);
-    for (const g of this.letters) { const a = turn + (g.dataset.a * Math.PI) / 180; g.setAttribute('transform', `translate(${(50 + Math.sin(a) * 30).toFixed(2)} ${(50 - Math.cos(a) * 30).toFixed(2)})`); } // letters stay upright
+    const deg = ((Math.atan2(x, -z) * 360) / TAU + 360) % 360;
+    if (Math.abs(deg - this.deg) < 0.05) return;
+    this.deg = deg;
+    this.tape.setAttribute('transform', `translate(${(-deg * PX).toFixed(1)} 0)`);
+    this.read.textContent = `${Math.round(deg) % 360}°`;
   }
   faceNorth() {
     const { app } = this, C = app.controls;
@@ -36,4 +45,32 @@ export class Compass {
     };
     step();
   }
+}
+
+/** The compass circle painted on the ground at the centre of the camp: two rings, twelve spokes, a mark every 5°. North is up. */
+export function compassFloor() {
+  const N = 2048, c = document.createElement('canvas'), g = c.getContext('2d'), R = N / 2 - 6, IN = R * 0.8;
+  c.width = c.height = N;
+  g.translate(N / 2, N / 2);
+  const ring = (r, w) => { g.lineWidth = w; g.beginPath(); g.arc(0, 0, r, 0, TAU); g.stroke(); };
+  g.fillStyle = 'rgba(250,244,232,0.62)'; g.beginPath(); g.arc(0, 0, R, 0, TAU); g.fill();
+  g.strokeStyle = 'rgba(44,36,32,0.92)';
+  ring(R - 6, 12); ring(IN, 7); ring(R * 0.4, 4);
+  for (let a = 0; a < 360; a += 5) {
+    const main = a % 90 === 0, spoke = a % 30 === 0;
+    g.save(); g.rotate((a * TAU) / 360);
+    g.lineWidth = main ? 9 : spoke ? 5 : 4;
+    g.beginPath(); g.moveTo(0, spoke ? 0 : -IN); g.lineTo(0, spoke ? -IN : -IN - (a % 15 ? 16 : 30)); g.stroke();
+    if (spoke) { // the letter or the degrees, read from the middle
+      g.fillStyle = a === 0 ? '#c2412a' : 'rgba(44,36,32,0.95)'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = `${main ? '800 150px' : '600 74px'} "Segoe UI", system-ui, sans-serif`;
+      g.fillText(main ? 'NESW'[a / 90] : `${a}°`, 0, -(R + IN) / 2 + 4);
+    }
+    g.restore();
+  }
+  g.fillStyle = '#c2412a'; g.beginPath(); g.moveTo(0, -R * 0.36); g.lineTo(R * 0.055, 0); g.lineTo(-R * 0.055, 0); g.fill(); // the needle
+  g.fillStyle = 'rgba(44,36,32,0.9)'; g.beginPath(); g.moveTo(0, R * 0.36); g.lineTo(R * 0.055, 0); g.lineTo(-R * 0.055, 0); g.fill();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 16;
+  return t;
 }

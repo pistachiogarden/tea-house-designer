@@ -1,6 +1,9 @@
 import * as THREE from 'three';
 import { makeGround, makeGlowSprite } from './textures.js';
 import { makeNoise2D, RNG } from './rng.js';
+import { IN } from './config.js';
+import { CENTER, OPEN_ZONE } from './site.js';
+import { compassFloor } from './compass.js';
 
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const C = (h) => new THREE.Color(h);
@@ -146,10 +149,16 @@ export class World {
     this.groundTex = tex;
     const rep = 1 / 4; // texture tile = 4m
     const mat = new THREE.MeshStandardMaterial({ map: tex.map, normalMap: tex.normal, roughnessMap: tex.rough, roughness: 1, normalScale: new THREE.Vector2(1.1, 1.1) });
+    // painted on the ground at Mars: the compass circle and the open quadrant (see site.js), each with its own strength
+    const M = (this.marks = {
+      uDisc: { value: compassFloor() }, uRing: { value: 0 }, uZone: { value: 0 },
+      uMid: { value: new THREE.Vector3(CENTER.x, CENTER.z, CENTER.r).multiplyScalar(IN) }, uReach: { value: new THREE.Vector2(OPEN_ZONE.w, OPEN_ZONE.d).multiplyScalar(IN) },
+    });
     mat.onBeforeCompile = (sh) => {
+      Object.assign(sh.uniforms, M);
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
         .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * vec4(transformed,1.0)).xyz;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nuniform sampler2D uDisc; uniform float uRing, uZone; uniform vec3 uMid; uniform vec2 uReach;')
         .replace('#include <map_fragment>', /* glsl */`
           vec2 wuv = vWPos.xz * ${rep.toFixed(4)};
           vec4 c1 = texture2D(map, wuv);
@@ -160,6 +169,15 @@ export class World {
           sampledDiffuseColor.rgb *= mix(vec3(0.9, 0.88, 0.85), vec3(1.05, 1.04, 1.02), macro);
           float dd = length(vWPos.xz);
           sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, sampledDiffuseColor.rgb * vec3(1.03, 1.01, 0.98), smoothstep(30.0, 6.0, dd) * 0.5);
+          vec2 off = vWPos.xz - uMid.xy;
+          vec4 disc = texture2D(uDisc, vec2(off.x, -off.y) / (2.0 * uMid.z) + 0.5);
+          float worn = 0.82 + 0.18 * smoothstep(0.2, 0.6, c1.r); // paint on sand
+          sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, disc.rgb, disc.a * uRing * worn * step(length(off), uMid.z));
+          vec2 zq = vec2(off.x, -off.y), zw = fwidth(zq) + 0.02;
+          vec2 zin = smoothstep(vec2(0.0), zw, zq) * smoothstep(vec2(0.0), zw, uReach - zq);
+          vec2 zcore = smoothstep(vec2(0.2), 0.2 + zw, zq) * smoothstep(vec2(0.2), 0.2 + zw, uReach - zq); // an 8 inch line round it
+          float area = zin.x * zin.y, inner = zcore.x * zcore.y;
+          sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, vec3(0.8, 0.08, 0.06), area * uZone * mix(0.85, 0.2, inner));
           diffuseColor *= sampledDiffuseColor;`)
         .replace('#include <normal_fragment_maps>', `
           vec3 mapN = texture2D( normalMap, vWPos.xz * ${rep.toFixed(4)} ).xyz * 2.0 - 1.0;
@@ -168,6 +186,7 @@ export class World {
         .replace('#include <roughnessmap_fragment>', `
           float roughnessFactor = roughness * texture2D(roughnessMap, vWPos.xz * ${rep.toFixed(4)}).g;`);
     };
+    mat.userData.marks = this.marks;
     this.groundMat = mat;
     const geo = new THREE.PlaneGeometry(3000, 3000, 240, 240);
     geo.rotateX(-Math.PI / 2);

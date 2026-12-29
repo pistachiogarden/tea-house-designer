@@ -19,7 +19,7 @@ import { UI } from './ui.js';
 import { Wheel } from './wheel.js';
 import { Creator } from './creator.js';
 import { catalogWheel, cellOf } from './actions.js';
-import { marsSite, isSite, KINDS, CHIBA, kindName } from './site.js';
+import { marsSite, isSite, KINDS, CHIBA, CENTER, OPEN_ZONE, kindName } from './site.js';
 import { Compass } from './compass.js';
 import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt, standHouses, namedBuildings, labelOf, setLabel, growAtCamp } from './buildings.js';
 import { MenuScene } from './menu.js';
@@ -75,7 +75,7 @@ class App {
     await nextFrame();
 
     const ticked = localStorage.getItem('mrd.rooms');
-    this.settings = { plan: 'tea:any', rooms: new Set(ticked === null ? ['lounge', 'kitchen', 'desk', 'board', 'fabric'] : ticked.split(',').filter(Boolean)), height: 144, paint: 'brick', wallPaint: 'natural', fabric: '#c8873a', cloth: '#c2453a', clothPattern: 2, brush: '#2f8a84', brushSize: 3, chairStyle: 0, stairRise: 96, couchShape: 0, rugStyle: 0, snap: 6, seeThrough: false, grid: localStorage.getItem('mrd.grid') === '1' };
+    this.settings = { plan: 'tea:any', rooms: new Set(ticked === null ? ['lounge', 'kitchen', 'desk', 'board', 'fabric'] : ticked.split(',').filter(Boolean)), height: 144, paint: 'brick', wallPaint: 'natural', fabric: '#c8873a', cloth: '#c2453a', clothPattern: 2, brush: '#2f8a84', brushSize: 3, chairStyle: 0, stairRise: 96, couchShape: 0, rugStyle: 0, snap: 6, seeThrough: false, grid: localStorage.getItem('mrd.grid') === '1', ring: localStorage.getItem('mrd.ring') !== '0', zone: localStorage.getItem('mrd.zone') !== '0' };
     this.design = new Design();
     this.version = 0;
     this.modified = false;
@@ -338,8 +338,8 @@ class App {
   }
   /** The ground of the site: level and clear of rocks where the real camp is. */
   layGround(seed) {
-    const w = this.world, near = [CHIBA, ...this.design.props.filter((p) => p.type === 'workshop').map((p) => [p.x, p.z])];
-    w.site = this.design.site ? (x, z) => near.some(([a, b], i) => Math.abs(x / IN - a) < (i ? 300 : 860) && Math.abs(z / IN - b) < (i ? 300 : 440)) : null;
+    const w = this.world, R = (CENTER.r + 20) * IN, near = [CHIBA, ...this.design.props.filter((p) => p.type === 'workshop').map((p) => [p.x, p.z])];
+    w.site = this.design.site ? (x, z) => Math.hypot(x - CENTER.x * IN, z - CENTER.z * IN) < R || near.some(([a, b], i) => Math.abs(x / IN - a) < (i ? 300 : 860) && Math.abs(z / IN - b) < (i ? 300 : 440)) : null;
     w.setSiteSeed(seed);
   }
   /** The chosen layout plus the ticked rooms, e.g. 'tea:four+kitchen,desk'. */
@@ -462,6 +462,13 @@ class App {
   setGrid(on) {
     this.settings.grid = !!on;
     try { localStorage.setItem('mrd.grid', on ? '1' : '0'); } catch (e) { /* private mode */ }
+    this.ui.syncGrid();
+    audio.play('toggle', { volume: 0.4 });
+  }
+  /** The marks on the ground at Mars: 'ring' is the compass circle, 'zone' the open quadrant. */
+  setMark(which, on) {
+    this.settings[which] = !!on;
+    try { localStorage.setItem('mrd.' + which, on ? '1' : '0'); } catch (e) { /* private mode */ }
     this.ui.syncGrid();
     audio.play('toggle', { volume: 0.4 });
   }
@@ -889,6 +896,8 @@ class App {
     if (gp) gu.uCursor.value.copy(gp).multiplyScalar(IN);
     this.grid.visible = gu.uAlpha.value > 0.01;
 
+    for (const [u, on] of [['uRing', this.settings.ring], ['uZone', this.settings.zone]]) { const m = this.world.marks[u]; m.value += ((on && this.design.site ? 1 : 0) - m.value) * Math.min(1, dt * 6); }
+
     this.builder.update(dt);
     this.world.update(dt, this.t, this.camera);
     this.decor.update(dt, this.t, this.camera, this.world.night);
@@ -913,6 +922,7 @@ class App {
     this.overlay.at();
     for (const { name, box } of namedBuildings(this.design)) { const { x, z } = middleOf(box); this.overlay.label(new THREE.Vector3(x, box.h + 20, z), name, 'place'); }
     if (!this.design.site || this.camera.position.y < 24) return;
+    if (this.settings.zone) this.overlay.label(new THREE.Vector3(CENTER.x + OPEN_ZONE.w * 0.62, 20, CENTER.z - OPEN_ZONE.d * 0.3), 'Open quadrant (proposed)', 'place zone');
     let pod = false;
     for (const p of this.design.props) if (['trailer', 'chiba', 'workshop', 'dome', 'eagle'].includes(p.type) || (p.type === 'pod' && !pod && (pod = true))) this.overlay.label(p.type === 'trailer' ? new THREE.Vector3(p.x - Math.sin(p.rot) * 150, 130, p.z - Math.cos(p.rot) * 150) : new THREE.Vector3(p.x, KINDS[p.type].h(p) + 14, p.z), // the Mesa's over its nose, clear of the Clubhouse's
       p.type === 'pod' ? 'Pods' : kindName(p), 'place');

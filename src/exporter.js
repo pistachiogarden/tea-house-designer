@@ -112,7 +112,7 @@ export function specsMarkdown(d, extra = {}) {
   L.push('|---|---:|---|');
   for (const [h, n] of Object.entries(s.frames)) L.push(`| Upright frame ${ftIn(+h)} × ${d.depth}" | ${n} | 2 teardrop uprights + bracing each |`);
   L.push(`| Upright posts in layout | ${s.posts} | 2 per frame; bays in one line share the frame between them |`);
-  if (s.joists) L.push(`| 2×4 joists | ${s.joists} | 24" centres between beam lines; placeholder size, have the spans checked |`);
+  if (s.joists) L.push(`| 2×4 joists | ${s.joists} | on edge, 24" centres: across the beams under floors and ceilings, between them under shelves; have the spans checked |`);
   L.push(`| Step beams ${d.span}" | ${s.beams} | orange, teardrop connectors |`);
   L.push(`| Safety pins / locks | ${s.pins} | 2 per beam |`);
   L.push(`| Anchor bolts | ${s.anchors} | 2 per footplate |`);

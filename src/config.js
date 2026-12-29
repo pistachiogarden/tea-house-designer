@@ -8,6 +8,7 @@ export const HOLE_START = 3;       // first hole center above floor (in)
 export const BEAM_H = 4.25;        // step beam height (in)
 export const BEAM_W = 1.75;        // beam width (in)
 export const PLY_T = 0.75;         // 3/4" plywood
+export const JOIST = 3.5;           // 2x4 on edge: lies across the beams under every floor and ceiling
 export const SHEET_W = 48;         // 4 ft
 export const SHEET_L = 96;         // 8 ft
 

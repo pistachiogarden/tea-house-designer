@@ -155,6 +155,8 @@ export class UI {
         ${row('eye', 'Quality', '<div class="seg" id="quality-seg"><button data-q="low">Low</button><button data-q="high" class="on">High</button><button data-q="ultra">Ultra</button></div>')}
         ${row('building', 'See-through walls and roof', sw('see-sw'), 'C')}
         ${row('table', 'Floor grid', sw('grid-sw'), 'G')}
+        ${row('target', 'Compass circle on the ground', sw('ring-sw'))}
+        ${row('zone', 'Red north-east zone', sw('zone-sw'))}
         ${row('sun', 'Time moves by itself', sw('time-sw'), 'T')}
         ${row('focus', 'Snap', '<select id="snap-sel"><option value="0">Off</option><option value="3">3″</option><option value="6">6″</option><option value="12">1′</option><option value="24">2′</option></select>')}
       </section>
@@ -186,6 +188,7 @@ export class UI {
     el.querySelectorAll('#quality-seg button').forEach((b) => (b.onclick = () => { this.snd('toggle'); app.setQuality(b.dataset.q); el.querySelectorAll('#quality-seg button').forEach((x) => x.classList.toggle('on', x === b)); }));
     $('#see-sw').onclick = () => app.setSeeThrough(!app.settings.seeThrough);
     $('#grid-sw').onclick = () => app.setGrid(!app.settings.grid);
+    for (const k of ['ring', 'zone']) $(`#${k}-sw`).onclick = () => app.setMark(k, !app.settings[k]);
     $('#time-sw').onclick = () => { app.timePlaying = !app.timePlaying; this.syncTime(); this.snd('toggle'); };
     const snap = $('#snap-sel'); snap.value = app.settings.snap; snap.onchange = () => { app.settings.snap = +snap.value; snap.blur(); this.snd('toggle'); };
     $('#open-file').onchange = async (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) app.openShared(await f.text()); };
@@ -210,7 +213,7 @@ export class UI {
   syncMute() { $('#mute-btn').innerHTML = icon(this.app.audio.muted ? 'mute' : 'sound', 18); }
   syncGrid() {
     const s = this.app.settings, set = (id, on) => { const b = $(id); if (b) { b.classList.toggle('on', !!on); b.setAttribute('aria-checked', !!on); } };
-    set('#see-sw', s.seeThrough); set('#grid-sw', s.grid); set('#time-sw', this.app.timePlaying);
+    set('#see-sw', s.seeThrough); set('#grid-sw', s.grid); set('#ring-sw', s.ring); set('#zone-sw', s.zone); set('#time-sw', this.app.timePlaying);
   }
   refreshStats() {
     const sp = computeSpecs(this.app.design), n = (v, s) => `<div><b>${v}</b><span>${s}</span></div>`;

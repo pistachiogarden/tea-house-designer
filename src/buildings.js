@@ -304,7 +304,7 @@ function standClubhouse(d) {
   // the way in from the yard: the middle sheet at the far end is left out, with steps up to the floor
   const { i, j } = cells.reduce((a, c) => (c.j < a.j ? c : a)), b = boxOf(d, cells), [sx, sz] = b.f.out((b.x0 + b.x1) / 2, b.z0 - 24);
   d.panels.delete(slotKey('z', i, j, 1, 0));
-  d.props.push({ id: newId(), type: 'stairs', x: sx, y: 0, z: sz, rot: b.f.a + Math.PI, color: null, variant: 29 });
+  d.props.push({ id: newId(), type: 'stairs', x: sx, y: 0, z: sz, rot: b.f.a + Math.PI, color: null, variant: 28 });
   setLabel(d, cells, 'Clubhouse');
 }
 /** Grow a furnished building from a seed on open ground in the camp. Returns its name, or null when there is no room. */

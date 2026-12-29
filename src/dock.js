@@ -1,4 +1,4 @@
-import { PLY_T, POST, levelTop } from './config.js';
+import { PLY_T, JOIST, POST, levelTop } from './config.js';
 import { KINDS, isSite } from './site.js';
 import { bandOf, cellAtPoint, frameOf, lineX, pitchOf, rowRange, turnedBy } from './layout.js';
 
@@ -18,8 +18,8 @@ const PARTS = [ // [x0, x1, z0, z1, roof height]. The fold-out steps are left ou
 ];
 /** Middle of each door along the side, and the height of its sill. */
 export const DOORS = [{ id: 'bedroom', z: -87.4 }, { id: 'kitchen', z: 139 }], SILL = 30;
-/** The hole that brings plywood level with the sill, an inch short so the door swings over it. */
-export const DOOR_HOLE = 11;
+/** The hole that brings plywood level with the sill, almost two inches short so the door swings over it. */
+export const DOOR_HOLE = 9;
 
 const frame = (p) => turnedBy(p.x, p.z, p.rot || 0);
 const world = (p, x, z) => frame(p).out(p.x + x, p.z + z);
@@ -45,7 +45,7 @@ function seen(d, p, c) {
 export function dockState(d, p) {
   const steps = DOORS.map((q) => {
     const c = cellAtPoint(d, ...world(p, SIDE + 10, q.z)), fl = c && c.levels[0];
-    return fl && d.isFloor(c, fl) ? levelTop(fl.hole) + PLY_T : 0;
+    return fl && d.isFloor(c, fl) ? d.surface(c, fl) : 0;
   });
   let awning = true;
   const flaps = [];
@@ -53,7 +53,7 @@ export function dockState(d, p) {
     const r = seen(d, p, c);
     if (!r || r.x0 > 200 || r.x1 < -200 || r.z0 > 330 || r.z1 < -330) continue;
     if (r.x0 < SIDE + 8 && r.x1 > SIDE && r.z0 < 182 && r.z1 > -63) awning = false; // the frame's roof takes its place
-    const lv = [...c.levels].reverse().find((l) => l.deck), y = lv ? levelTop(lv.hole) + PLY_T : 0;
+    const lv = [...c.levels].reverse().find((l) => l.deck), y = lv ? d.surface(c, lv) : 0;
     for (const q of PARTS) {
       if (!q.top || y < q.top + 3 || y > q.top + 70) continue;
       for (const [u, v] of [['x', 'z'], ['z', 'x']]) for (const s of [1, -1]) {
@@ -119,10 +119,10 @@ export function raiseFloor(d, cells, hole, inside) {
   for (const { c, lv } of floors) {
     const up = c.levels.filter((l) => l !== lv), top = up[up.length - 1], shelves = up.slice(0, -1);
     if (!top) continue;
-    if (levelTop(top.hole) - levelTop(hole) < 78) return 'the ceiling would be too low';
+    if (levelTop(top.hole) - levelTop(hole) < 82) return 'the ceiling would be too low';
     if (shelves.some((l) => l.hole + by > top.hole - 3)) return 'a shelf would hit the ceiling';
   }
-  const roof = new Map(), old = levelTop(was) + PLY_T;
+  const roof = new Map(), old = levelTop(was) + JOIST + PLY_T;
   for (const { c, lv } of floors) {
     const top = c.levels.length > 1 ? c.levels[c.levels.length - 1] : null;
     roof.set(bandOf(c.i), Math.min(roof.get(bandOf(c.i)) ?? Infinity, top ? levelTop(top.hole) - 6 : Infinity));

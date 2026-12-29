@@ -404,7 +404,7 @@ export class ToolController {
   /** Everyday heights, measured from the finished floor of this rack. */
   floorOf(cell) {
     const lv = cell.levels[0];
-    return lv && lv.deck && (lv.hole <= 6 || lv.raised) ? levelTop(lv.hole) + PLY_T : 0;
+    return lv && lv.deck && (lv.hole <= 6 || lv.raised) ? this.d.surface(cell, lv) : 0;
   }
   heightPresets(cell) {
     const floor = this.floorOf(cell);
@@ -422,7 +422,7 @@ export class ToolController {
   halfToast() { this.app.toast('This 12′ top needs a half sheet: one full 4×8 plus one 4×4.'); }
   heightNote(cell, hole) {
     const p = this.heightPresets(cell).find((q) => q.hole === hole), floor = this.floorOf(cell), top = levelTop(hole);
-    return `${p ? `<b>${p.name}</b> · ` : ''}shelf surface ${ftIn(top + PLY_T - floor, true)} · ${ftIn(top - BEAM_H - floor, true)} clear below`;
+    return `${p ? `<b>${p.name}</b> · ` : ''}shelf surface ${ftIn(this.d.surface(cell, { hole }) - floor, true)} · ${ftIn(top - BEAM_H - floor, true)} clear below`;
   }
   roomFor(cell, hole) { return hole >= 0 && hole <= maxHole(cell.h) && !cell.levels.some((l) => Math.abs(l.hole - hole) < 3); }
   /** Height the next beam pair is offered at: the last one used, or desk height; steps aside if that is taken. */
@@ -751,10 +751,10 @@ export class ToolController {
   /** Light up every beam of a level and the box around it, also where something is in front. */
   glow(o, { cell, lv }, strong) {
     o.at(frameOf(this.d, cell.i));
-    const top = levelTop(lv.hole), r = this.levelRect({ cell, lv }), c = '#ff9a4a';
+    const top = levelTop(lv.hole), skin = this.d.surface(cell, lv), r = this.levelRect({ cell, lv }), c = '#ff9a4a';
     for (const g of this.d.levelGroup(cell, lv)) for (const [on, z] of [[g.lv.front, frontZ(this.d, g.cell.j)], [g.lv.back, backZ(this.d, g.cell.j)]]) if (on) o.box(V(r.x0 + 1.5, top - BEAM_H, z - 1.2), V(r.x1 - 1.5, top + 0.2, z + 1.2), c, strong ? 0.85 : 0.7, true);
-    o.box(V(r.x0 - 1.5, top - BEAM_H - 0.5, r.z0 - 1.5), V(r.x1 + 1.5, top + PLY_T + 0.5, r.z1 + 1.5), c, 0.12, true);
-    for (const [x0, x1, z0, z1] of [[r.x0, r.x1, r.z0, r.z0], [r.x0, r.x1, r.z1, r.z1], [r.x0, r.x0, r.z0, r.z1], [r.x1, r.x1, r.z0, r.z1]]) o.box(V(x0 - 1.5, top - BEAM_H - 0.5, z0 - 1.5), V(x1 + 1.5, top + PLY_T + 0.5, z1 + 1.5), c, strong ? 0.7 : 0.5, true);
+    o.box(V(r.x0 - 1.5, top - BEAM_H - 0.5, r.z0 - 1.5), V(r.x1 + 1.5, skin + 0.5, r.z1 + 1.5), c, 0.12, true);
+    for (const [x0, x1, z0, z1] of [[r.x0, r.x1, r.z0, r.z0], [r.x0, r.x1, r.z1, r.z1], [r.x0, r.x0, r.z0, r.z1], [r.x1, r.x1, r.z0, r.z1]]) o.box(V(x0 - 1.5, top - BEAM_H - 0.5, z0 - 1.5), V(x1 + 1.5, skin + 0.5, z1 + 1.5), c, strong ? 0.7 : 0.5, true);
   }
   move_look() { this.over = this.mouse.down ? null : this.levelUnder(); }
 
@@ -897,12 +897,12 @@ export class ToolController {
       const h = this.pickStructure(), p = h && h.ref.kind === 'panel' && this.d.panels.get(h.ref.key);
       if (!p) return null;
       const n = h.normal, c = this.cellAt(V(h.point.x + n.x * 8, 0, h.point.z + n.z * 8)), cell = c && this.d.getCell(c.i, c.j), fl = cell && cell.levels[0];
-      return { kind: 'wall', thing: t, x: h.point.x, y: h.point.y, z: h.point.z, n, cell: fl && this.d.isFloor(cell, fl) ? cell : null, floor: fl ? levelTop(fl.hole) + PLY_T : 0 };
+      return { kind: 'wall', thing: t, x: h.point.x, y: h.point.y, z: h.point.z, n, cell: fl && this.d.isFloor(cell, fl) ? cell : null, floor: fl ? this.d.surface(cell, fl) : 0 };
     }
     if (t.kind !== 'deck') return null;
     const s = this.pickStructure(), L = levelOf(this.app, t);
     if (!s || !L || s.ref.kind !== 'deck') return null;
-    const { cell, lv } = L, top = levelTop(lv.hole) + PLY_T, up = levelTop(lv.hole) - levelTop(cell.levels[0].hole), below = s.normal.y < -0.5;
+    const { cell, lv } = L, top = this.d.surface(cell, lv), up = levelTop(lv.hole) - levelTop(cell.levels[0].hole), below = s.normal.y < -0.5;
     if (below) return null; // nothing stands on an underside
     const kind = this.d.isFloor(cell, lv) ? 'floor' : up > 66 ? 'roof' : 'shelf';
     return { kind, cell, lv, y: top, x: s.point.x, z: s.point.z };
@@ -915,7 +915,7 @@ export class ToolController {
     if (!s.lv) return s;
     if (!s.cell.levels.includes(s.lv) || !s.lv.deck) return null;
     const top = levelTop(s.lv.hole);
-    return { ...s, y: top + PLY_T, kind: s.kind === 'floor' ? 'floor' : top - levelTop(s.cell.levels[0].hole) > 66 ? 'roof' : 'shelf' };
+    return { ...s, y: d.surface(s.cell, s.lv), kind: s.kind === 'floor' ? 'floor' : top - levelTop(s.cell.levels[0].hole) > 66 ? 'roof' : 'shelf' };
   }
   /** Put an item from the wheel where the click was: in the room, clear of other things, facing the camera. */
   putDown(id, spot, like = null) {
@@ -1014,10 +1014,10 @@ export class ToolController {
     }
     if (c.type === 'trailer' && d.site) { app.toast('There is only one Mesa'); return; }
     const y = Math.max(0, p.y), cell = y > 0.5 || c.type === 'jug' ? cellAtPoint(d, p.x, p.z) : undefined;
-    const lv = cell && cell.levels.filter((l) => l.deck).sort((q, r) => Math.abs(levelTop(q.hole) + PLY_T - y) - Math.abs(levelTop(r.hole) + PLY_T - y))[0];
+    const lv = cell && cell.levels.filter((l) => l.deck).sort((q, r) => Math.abs(d.surface(cell, q) - y) - Math.abs(d.surface(cell, r) - y))[0];
     const kind = !lv ? (y > 0.5 ? 'stage' : 'ground') : d.isFloor(cell, lv) ? 'floor' : levelTop(lv.hole) - levelTop(cell.levels[0].hole) > 66 ? 'roof' : 'shelf';
     if (isSite(c) && kind !== 'ground') { this.refuseFire(c.type); return; }
-    this.putDown(c.type, { kind, x: p.x, y: lv ? levelTop(lv.hole) + PLY_T : y, z: p.z, rot: c.rot, ...(lv && { cell, lv }) }, c);
+    this.putDown(c.type, { kind, x: p.x, y: lv ? d.surface(cell, lv) : y, z: p.z, rot: c.rot, ...(lv && { cell, lv }) }, c);
   }
 
   // ------------------------------------------------------------------ BAYS
@@ -1294,7 +1294,8 @@ export class ToolController {
     o.at(frameOf(this.d, cell.i));
     const x0 = lineX(this.d, cell.i) + 1.5, x1 = lineX(this.d, cell.i + 1) - 1.5;
     for (const z of [frontZ(this.d, cell.j), backZ(this.d, cell.j)]) o.box(V(x0, top - BEAM_H, z - 1.2), V(x1, top + 0.2, z + 1.2), color, 0.5);
-    if (withDeck) o.box(V(x0, top, frontZ(this.d, cell.j)), V(x1, top + PLY_T, backZ(this.d, cell.j)), color, 0.22);
+    const skin = this.d.surface(cell, { hole, deck: true, front: true, back: true });
+    if (withDeck) o.box(V(x0, skin - PLY_T, frontZ(this.d, cell.j)), V(x1, skin, backZ(this.d, cell.j)), color, 0.22);
   }
   /**
    * The whole upright as one measuring line, ground to top, on the corner nearest the camera: raised floor, clear space,
@@ -1321,7 +1322,7 @@ export class ToolController {
     const part = (to, name, solid) => { to = Math.min(to, H); if (to > y + 0.01) parts.push({ from: y, to, name, solid }); y = Math.max(y, to); };
     const levels = [...cell.levels].sort((p, q) => p.hole - q.hole);
     levels.forEach((l, k) => {
-      const top = levelTop(l.hole), skin = top + (l.deck ? PLY_T : 0);
+      const top = levelTop(l.hole), skin = l.deck ? this.d.surface(cell, l) : top;
       if (this.d.isFloor(cell, l)) { part(skin, 'raised floor', true); return; }
       part(top - BEAM_H, 'clear', false);
       part(skin, k === levels.length - 1 ? 'ceiling' : l.deck ? 'shelf' : 'beam', true);

@@ -1,5 +1,5 @@
-import { SHEET_L, SHEET_W, maxHole, levelTop, holeFromTop, BEAM_H, POST } from './config.js';
-import { isTea, isRack, lineZ, frontZ, backZ, pitchOf, moduleRow, moduleZ, teaSlots, gapOf, clothSpot, lineX, bandOf, frameOf, plotAt, BAND } from './layout.js';
+import { SHEET_L, SHEET_W, maxHole, levelTop, holeFromTop, BEAM_H, POST, JOIST, PLY_T } from './config.js';
+import { isTea, isRack, lineZ, frontZ, backZ, pitchOf, moduleRow, moduleZ, teaSlots, gapOf, clothSpot, lineX, bandOf, frameOf, plotAt, cellAtPoint, BAND } from './layout.js';
 
 export const cellKey = (i, j) => `${i},${j}`;
 export const faceKey = (axis, a, b) => `${axis}|${a}|${b}`;
@@ -51,7 +51,7 @@ export class Design {
   /** The tea house floor sits on the lowest hole, close to the ground. */
   stockLevels(h) {
     const lv = defaultLevels(h);
-    if (isTea(this)) lv[0].hole = 0;
+    if (isTea(this)) { lv[0].hole = 0; lv[lv.length - 1].hole -= 2; } // the ceiling plywood, up on its 2x4s, stays behind the walls
     return lv;
   }
   /** Tea house: a gap can only be bridged while a rack stands on both sides. Returns how many gaps were dropped. */
@@ -81,6 +81,14 @@ export class Design {
   }
   /** The floor: a rack's lowest plywood level, down near the ground, or raised as a whole (see dock.js). */
   isFloor(cell, lv) { return (lv.hole <= 6 || !!lv.raised) && !!(lv.deck && lv.front && lv.back) && !cell.levels.some((l) => l.hole < lv.hole); }
+  /** Floors and ceilings lie on 2x4s that run across the beams. Desks and shelves sit straight on their beams. */
+  onJoists(cell, lv) {
+    if (!isTea(this)) return false;
+    const fl = cell.levels.find((l) => this.isFloor(cell, l));
+    return this.isFloor(cell, lv) || levelTop(lv.hole) - (fl ? levelTop(fl.hole) : 0) >= 82;
+  }
+  /** Height of the plywood's top side on a level. */
+  surface(cell, lv) { return levelTop(lv.hole) + (this.onJoists(cell, lv) ? JOIST : 0) + PLY_T; }
   removeCell(i, j) {
     const ok = this.cells.delete(cellKey(i, j));
     if (ok) this.prunePanels();
@@ -271,7 +279,7 @@ export class Design {
   toData() {
     const r = (v) => Math.round(v * 100) / 100, fine = (v) => Math.round(v * 1e4) / 1e4;
     return {
-      v: 4,
+      v: 5,
       plan: this.plan || undefined,
       y: isTea(this) ? 1 : undefined,
       s: this.span,
@@ -324,8 +332,34 @@ export class Design {
       const k = bandOf(c.j), P = plotAt(this, k), q = c.j - k * BAND;
       if ((q < 0 || q > P.racks * 2 - 2) && !P.even) this.plots.set(k, { ...P, even: true });
     }
+    if (!(d.v >= 5) && isTea(this)) this.layJoists();
     if (!(d.v >= 3)) this.prunePanels();
     this.emit('load');
+  }
+  /** Older saves had the plywood straight on the beams: everything on it comes up with the 2x4s, and desks keep their height. */
+  layJoists() {
+    const was = new Map(), lids = new Map();
+    for (const c of this.cells.values()) {
+      const fl = c.levels.find((l) => this.isFloor(c, l)), low = !!fl && !fl.raised, moves = [];
+      for (let k = c.levels.length - 1; k >= 0; k--) {
+        const lv = c.levels[k], from = lv.hole, old = levelTop(from) + PLY_T, next = c.levels[k + 1];
+        const shelf = low && lv !== fl && !this.onJoists(c, lv);
+        if (lv === fl && fl.raised) lv.hole -= 2; // it stays level with the door it was raised to
+        else if (lv !== fl && lv.deck && !shelf && this.surface(c, lv) > c.h) { lv.hole -= 2; lids.set(c, levelTop(from) - BEAM_H - 3); } // the plywood stays behind the walls
+        else if (shelf && lv.hole + 2 <= (next ? next.hole - 3 : maxHole(c.h))) lv.hole += 2;
+        moves.push([old, lv]);
+        if (lv.hole !== from) this.movePaint([c], from, lv.hole);
+      }
+      was.set(c, moves);
+    }
+    for (const p of this.props) {
+      const c = cellAtPoint(this, p.x, p.z), on = c && was.get(c).find(([old, lv]) => lv.deck && old <= p.y + 1.5);
+      if (on) p.y += this.surface(c, on[1]) - on[0];
+    }
+    for (const s of this.strings) for (const e of [s.a, s.b]) { // lights under a ceiling that came down come with it
+      const lid = lids.get(cellAtPoint(this, e[0], e[2]));
+      if (e[1] > lid && e[1] < lid + BEAM_H + 3) e[1] -= 4;
+    }
   }
 }
 
