@@ -5,7 +5,7 @@ import { DEPTHS_FT } from './teaGenerator.js';
 import { isTea, pitchOf, lineX, lineZ, rowRange, gapOf, buildTeaHouse, BAND, bandOf, plotAt, frameOf, turned, turnedBy, TURN } from './layout.js';
 import { standBuilding, moveKey } from './resize.js';
 import { trailerParts } from './dock.js';
-import { KINDS, isSite, kindName, MIDDLE } from './site.js';
+import { KINDS, isSite, kindName, MIDDLE, HOUSES } from './site.js';
 
 /**
  * Several buildings in one design. A building is a group of bays that touch, and each can stand on a rack grid of its own
@@ -209,6 +209,9 @@ function ownPlot(d, cells) {
   const murals = take(d.murals, (k) => face(...k.split('|'))), panels = take(d.panels, (k) => face(...k.split('|')));
   const cloths = take(d.cloths, (k) => { const [kind, a, j] = k.split('|'); return has(+a, +j) || ('wg'.includes(kind) && has(+a - 1, +j)); });
   const paint = take(d.deckPaint, (k) => { const m = /^deck:(-?\d+),(-?\d+)/.exec(k); return !!m && has(+m[1], +m[2]); });
+  if (P.name) { // the bigger part keeps the name
+    if (cells.length * 2 >= [...d.cells.values()].filter((c) => bandOf(c.i) === from).length) delete plotAt(d, from).name; else delete P.name;
+  }
   const D = (d.newPlot(P) - from) * BAND;
   for (const c of cells) d.cells.delete(cellKey(c.i, c.j));
   for (const c of cells) { c.i += D; c.j += D; d.cells.set(cellKey(c.i, c.j), c); }
@@ -263,6 +266,25 @@ export function addBuilding(d, seed, plan, spot) {
   const cells = standBuilding(d, t, spot);
   d.props = d.props.filter((p) => p.type !== 'firepit' || fireOk(d, p.x, p.z)); // an older fire now too close
   return { name, cells };
+}
+/** The name a building carries, like the Dojo's, or ''. */
+export const labelOf = (d, cells) => plotAt(d, bandOf(cells[0].i)).name || '';
+export function setLabel(d, cells, name) { if (name && d.plots.has(bandOf(cells[0].i))) d.plots.get(bandOf(cells[0].i)).name = name; }
+/** Every named building once: its name and the area it covers. Of the parts on one grid the biggest counts. */
+export function namedBuildings(d) {
+  const best = new Map();
+  if ([...d.plots.values()].some((p) => p.name)) for (const b of listBuildings(d)) { const k = bandOf(b[0].i); if (labelOf(d, b) && b.length > (best.get(k) || []).length) best.set(k, b); }
+  return [...best.values()].map((b) => ({ name: labelOf(d, b), box: boxOf(d, b) }));
+}
+/** The plain 24 × 24 frames that stand at the real camp, see site.js. */
+export function standHouses(d) {
+  for (const { name, x, z, deg } of HOUSES) {
+    const t = new Design(), r = sizeRect(0, 0, 2, 24);
+    buildTeaHouse(t);
+    const cells = standBuilding(d, t, sizeRect(x - r.x1 / 2, z - r.z1 / 2, 2, 24));
+    moveBuilding(d, cells, 0, 0, -deg / 15);
+    setLabel(d, cells, name);
+  }
 }
 /** A second structure for a new site: a plain 12 × 24 frame beside the first building, across an 8 ft yard. */
 export function addAnnex(d) {

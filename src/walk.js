@@ -3,6 +3,7 @@ import { IN } from './config.js';
 import { seatsOf } from './furniture.js';
 import { turnedBy } from './layout.js';
 import { DOORSTEP } from './site.js';
+import { listBuildings, boxOf, middleOf } from './buildings.js';
 
 const SIT_EYE = 0.66, REACH = 2.3; // eye above the seat, and how close you must be to use something
 const EYE = 1.45, TALL = 1.55, RADIUS = 0.21, // eyes 4′9″ up, about 5′1″ tall
@@ -29,13 +30,18 @@ export class Walker {
     cam.fov = 68; cam.updateProjectionMatrix();
 
     // start outside the front, looking in
-    const e = app.design.extents();
-    if (e) {
+    const site = app.design.site, e = app.design.extents();
+    this.yaw = 0; this.pitch = 0; // yaw 0 looks toward -z
+    if (site) { // outside the building in view, else at Chiba's steps
+      const t = app.controls.target, near = listBuildings(app.design).map((b) => boxOf(app.design, b)).map((b) => ({ b, m: middleOf(b) })).map((q) => ({ ...q, far: Math.hypot(q.m.x * IN - t.x, q.m.z * IN - t.z) })).sort((p, q) => p.far - q.far)[0];
+      if (near && near.far < 9) {
+        const { b } = near, [x, z] = b.f.out((b.x0 + b.x1) / 2 + Math.min(72, (b.x1 - b.x0) / 4), b.z1 + 118);
+        this.feet.set(x * IN, 0, z * IN); this.yaw = b.f.a;
+      } else { this.feet.set(DOORSTEP.x * IN, 0, DOORSTEP.z * IN); this.yaw = DOORSTEP.yaw; }
+    } else if (e) {
       const quarter = (e.x0 + e.x1) / 2 + Math.min(72, (e.x1 - e.x0) / 4);
       this.feet.set(quarter * IN, 0, e.z1 * IN + 3);
-    } else if (app.design.site) this.feet.set(DOORSTEP.x * IN, 0, DOORSTEP.z * IN);
-    else this.feet.set(0, 0, 4);
-    this.yaw = !e && app.design.site ? DOORSTEP.yaw : 0; this.pitch = 0; // yaw 0 looks toward -z
+    } else this.feet.set(0, 0, 4);
     this.y = 0;
 
     this._move = (ev) => {

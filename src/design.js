@@ -112,7 +112,7 @@ export class Design {
   newPlot(plot) {
     const used = new Set([...this.cells.values()].map((c) => bandOf(c.i)));
     for (const k of [...this.plots.keys()]) if (!used.has(k)) this.plots.delete(k);
-    let k = 0;
+    let k = this.site ? 1 : 0; // the real camp keeps the straight first grid for racks added on open ground
     while (used.has(k)) k++;
     this.plots.set(k, plot);
     return k;
@@ -280,6 +280,7 @@ export class Design {
       w: this.site || undefined,
       n: this.name || undefined,
       o: this.plots.size ? [...this.plots].map(([k, p]) => [k, r(p.x), r(p.z), p.len, p.racks, ...(p.even ? [fine(p.rot || 0), 1] : p.rot ? [fine(p.rot)] : [])]) : undefined,
+      pn: [...this.plots].some(([, p]) => p.name) ? [...this.plots].filter(([, p]) => p.name).map(([k, p]) => [k, p.name]) : undefined,
       c: [...this.cells.values()].map((c) => [c.i, c.j, c.h, c.levels.map((l) => [l.hole, l.deck ? 1 : 0, l.front ? 1 : 0, l.back ? 1 : 0, ...(l.raised ? [1] : [])])]),
       p: [...this.panels.values()].map((p) => [p.axis, p.a, p.b, p.col, p.tier, PANEL_TYPES.indexOf(p.type), p.side, p.paint]),
       f: this.props.map((f) => [f.type, r(f.x), r(f.y), r(f.z), fine(f.rot), f.color || '', f.variant || 0]),
@@ -301,6 +302,7 @@ export class Design {
     this.name = d.n || '';
     this.plan = d.plan || '';
     for (const [k, x, z, len, racks, rot, even] of d.o || []) this.plots.set(k, { x, z, len, racks, rot: rot || 0, even: !!even });
+    for (const [k, name] of d.pn || []) if (this.plots.has(k)) this.plots.get(k).name = String(name).slice(0, 40);
     for (const [i, j, h, lv] of d.c || []) {
       this.cells.set(cellKey(i, j), { i, j, h, levels: lv.map(([hole, deck, front, back, raised]) => ({ hole, deck: !!deck, front: front !== 0, back: back !== 0, ...(raised ? { raised: true } : {}) })) });
     }

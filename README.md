@@ -12,7 +12,7 @@ A cozy 3D designer for buildings made from teardrop pallet racks and uncut 4×8 
 - Stand a frame right against the Mesa: near its walls it snaps flush, its floor can be raised level with the door, and canvas closes the gap to the roof.
 - Redesign a building, or just one of its rooms.
 - Park the Mesa, a 33′ 6″ travel trailer built from its real floorplan, beside your buildings: take its roof off, walk in, sit down.
-- Or choose Build on Mars and add to the camp as it stands: Chiba with its hang room and hall of screens, the Mesa, the Eagle, the trailers, the pods, the Thunderdome and the Doom Department of Makers. Furnish Chiba's floors, or put your own building beside it.
+- Or choose Build on Mars and add to the camp as it stands: Chiba with its hang room and hall of screens, the Mesa, the Eagle, the trailers, the pods, the Thunderdome, the Doom Department of Makers, and two 24 × 24 frames, the Dojo and Colab Communal. Furnish Chiba's floors, or put your own building beside it.
 - A compass in the corner always shows north. Click it to face that way.
 - Walk around inside in first person, sit on the couches and open the doors.
 - Export a spec sheet and a materials list, or share your exact design as a code or a file.

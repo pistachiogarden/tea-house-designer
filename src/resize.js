@@ -123,8 +123,11 @@ export function resizeBuilding(d, cells, w, len) {
   }
 
   // ---------- on the ground
+  const { name } = plotAt(d, bandOf(cells[0].i));
   freePlot(d, cells);
-  const stood = standBuilding(d, t, place.r), before = d.props.length;
+  const stood = standBuilding(d, t, place.r);
+  if (name) d.plots.get(bandOf(stood[0].i)).name = name;
+  const before = d.props.length;
   d.props = d.props.filter((p) => p.type !== 'firepit' || fireOk(d, p.x, p.z)); // a fire that ended up too close
   return { cells: stood, lost: lost + before - d.props.length };
 }

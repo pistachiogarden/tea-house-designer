@@ -100,6 +100,8 @@ export function marsSite() {
   const at = ([x, y, z]) => [cx + x, y, cz + z];
   return { props, strings: STRINGS.map(([a, b, sag]) => ({ a: at(a), b: at(b), sag, color: null })) };
 }
+/** Two 24 × 24 tea house frames northeast of the Eagle, side by side as on the camp plan: middle, and degrees clockwise. Racks like any other, so they can be edited. */
+export const HOUSES = [['Colab Communal', ...px(990, 366), -8], ['Dojo', ...px(1090, 373), 9]].map(([name, x, z, deg]) => ({ name, x, z, deg }));
 /** What the opening view and the frame button show: the middle of the camp. */
 export const MIDDLE = { x0: px(520, 0)[0], x1: px(1030, 0)[0], z0: px(0, 400)[1], z1: px(0, 1000)[1], h: 176 };
 /** Where you start walking: in front of Chiba's steps, facing them. */

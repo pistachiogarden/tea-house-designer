@@ -21,7 +21,7 @@ import { Creator } from './creator.js';
 import { catalogWheel, cellOf } from './actions.js';
 import { marsSite, isSite, KINDS, CHIBA, kindName } from './site.js';
 import { Compass } from './compass.js';
-import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt } from './buildings.js';
+import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt, standHouses, namedBuildings, labelOf, setLabel } from './buildings.js';
 import { MenuScene } from './menu.js';
 import { audio } from './audio.js';
 import { warmUp } from './warmup.js';
@@ -307,7 +307,7 @@ class App {
   /** Or on top of what stands at Mars right now, see site.js. */
   createMars() {
     const d = this.design;
-    buildTeaHouse(d); // for its rack sizes only: no building of yours stands there yet
+    buildTeaHouse(d); // for its rack sizes only
     this.layCamp();
     d.seed = 'mars'; d.plan = 'mars'; d.name = '';
     d.undoStack.length = 0;
@@ -318,6 +318,8 @@ class App {
     const d = this.design, { props, strings } = marsSite();
     d.clear();
     d.site = 'mars'; d.props = props.map((p) => ({ id: newId(), ...p })); d.strings = strings.map((s) => ({ id: newId(), ...s }));
+    d.layout = 'tea'; d.span = 144; d.depth = 48;
+    standHouses(d);
   }
   /** The ground of the site: level and clear of rocks where the real camp is. */
   layGround(seed) {
@@ -522,7 +524,7 @@ class App {
   releaseFocus() {
     const c = this.buildCenter();
     this.camFly = null;
-    if (this.focused) { this.focused = false; this.frameBuild(); } else if (c) this.controls.recenter(c);
+    if (this.focused) { this.focused = false; this.frameBuild(); } else if (c && !this.design.site) this.controls.recenter(c);
   }
   /** Glide to frame the whole build. */
   frameBuild() {
@@ -586,8 +588,10 @@ class App {
     if (d.cells.size || d.props.length) d.checkpoint();
     this.tools.selected = null;
     if (!canAdd(d)) d.clear();
+    const label = replace ? labelOf(d, replace) : '';
     if (replace) removeBuilding(d, replace);
     const first = !d.cells.size, { name, cells } = addBuilding(d, seed, plan, spot);
+    setLabel(d, cells, label);
     if (first) { d.seed = seed; d.plan = plan; }
     const b = boxOf(d, cells), { x: cx, z: cz } = middleOf(b);
     this.version++;
@@ -878,8 +882,9 @@ class App {
 
   /** From high up, the places of the camp carry their names. */
   namePlaces() {
-    if (!this.design.site || this.camera.position.y < 24) return;
     this.overlay.at();
+    for (const { name, box } of namedBuildings(this.design)) { const { x, z } = middleOf(box); this.overlay.label(new THREE.Vector3(x, box.h + 20, z), name, 'place'); }
+    if (!this.design.site || this.camera.position.y < 24) return;
     let pod = false;
     for (const p of this.design.props) if (['trailer', 'chiba', 'workshop', 'dome', 'eagle'].includes(p.type) || (p.type === 'pod' && !pod && (pod = true))) this.overlay.label(new THREE.Vector3(p.x, p.type === 'trailer' ? 130 : KINDS[p.type].h(p) + 14, p.z), p.type === 'pod' ? 'Pods' : kindName(p), 'place');
   }
