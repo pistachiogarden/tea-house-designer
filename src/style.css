@@ -90,7 +90,7 @@ body.walking #crosshair { display: block; }
 
 
 /* ---------------- shared pieces ---------------- */
-.hud, #settings, #creator, #pop { background: var(--glass); border: 1px solid var(--edge); box-shadow: var(--shadow); backdrop-filter: blur(22px) saturate(1.3); color: var(--ink); }
+.hud, #settings, #creator, #pop, #matlist { background: var(--glass); border: 1px solid var(--edge); box-shadow: var(--shadow); backdrop-filter: blur(22px) saturate(1.3); color: var(--ink); }
 .hud { position: absolute; border-radius: 16px; transition: opacity 0.4s, transform 0.6s var(--spring), background 0.15s; }
 .ic { display: block; flex: none; }
 .row { display: flex; gap: 8px; align-items: center; margin-top: 10px; }
@@ -295,7 +295,7 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
 .dim-label.part.solid { transform: translate(calc(-100% - 12px), -50%); background: #ffd9b8; color: #2a150b; }
 .dim-label.total { background: #1c1817; color: #fff4e0; font-size: 12px; }
 
-:is(body.walking, body.in-menu, body.landing) :is(.hud, #settings, #creator, #bar-wrap) { opacity: 0; pointer-events: none; }
+:is(body.walking, body.in-menu, body.landing) :is(.hud, #settings, #creator, #mats, #matlist, #bar-wrap) { opacity: 0; pointer-events: none; }
 body.in-menu #labels { opacity: 0; }
 :is(body.walking, body.landing) #bar-wrap { transform: translateX(-50%) translateY(50px); }
 #m-rooms { margin-top: 10px; }
@@ -354,5 +354,44 @@ body.in-menu #labels { opacity: 0; }
 /* the red pointer and hands, see cursor.js */
 body { cursor: var(--cur-arrow, default); }
 .w-item, .seg-in, .seg-out, select, label { cursor: var(--cur-point, pointer); }
+/* the start screens keep the arrow, also on their buttons */
+#menu button, #menu select, #menu a, #title-screen button { cursor: var(--cur-arrow, default); }
 body.pressing, body.pressing :not(input[type=text], textarea) { cursor: var(--cur-press, pointer) !important; }
 body.dragging, body.dragging :not(input[type=text], textarea) { cursor: var(--cur-fist, grabbing) !important; }
+/* what a building is made of: the circle a right click opens, and the list behind it */
+#mats { position: absolute; z-index: 4; width: 300px; height: 300px; margin: -150px; padding: 0; border-radius: 50%; color: var(--ink); opacity: 0; transition: opacity 0.15s; }
+#mats.show { opacity: 1; }
+#mats:not(.show) { pointer-events: none; }
+.m-in { position: relative; width: 300px; height: 300px; transform: scale(0.72) rotate(-10deg); transition: transform 0.32s var(--spring); }
+#mats.show .m-in { transform: none; }
+.m-segs { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.m-segs path { fill: rgba(26, 22, 21, 0.9); stroke: var(--edge); transition: fill 0.12s, stroke 0.12s; }
+#mats:hover .m-segs path, #mats:focus-visible .m-segs path { fill: rgba(70, 44, 32, 0.94); stroke: var(--accent); }
+.m-part { position: absolute; transform: translate(-50%, -50%); display: grid; justify-items: center; line-height: 1.1; }
+.m-part svg { width: 26px; height: 26px; }
+.m-part strong { font-size: 25px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.m-part span { margin-top: 2px; font-size: 12px; white-space: nowrap; }
+.m-hub { position: absolute; left: 50%; top: 50%; width: 100px; height: 100px; margin: -50px; border-radius: 50%; display: grid; align-content: center; justify-items: center; gap: 4px; background: rgba(26, 22, 21, 0.95); border: 1px solid var(--accent); line-height: 1.15; transition: background 0.12s, color 0.12s; }
+.m-hub b { max-width: 86px; font-size: 13.5px; font-weight: 650; }
+.m-hub span { font-size: 12px; color: var(--accent); }
+#mats:hover .m-hub, #mats:focus-visible .m-hub { background: var(--accent); color: var(--accent-ink); }
+#mats:hover .m-hub span, #mats:focus-visible .m-hub span { color: inherit; }
+#matlist { position: absolute; z-index: 4; top: 0; right: 0; bottom: 0; width: max(33.334vw, 320px); max-width: 100vw; --side: clamp(18px, 2vw, 34px); display: flex; flex-direction: column; background: var(--glass-2); border-width: 0 0 0 1px; transform: translateX(102%); transition: transform 0.24s cubic-bezier(.5, 0, .75, .4); }
+#matlist.show { transform: none; transition: transform 0.42s cubic-bezier(.2, .9, .3, 1); }
+.m-top { display: flex; justify-content: space-between; align-items: flex-start; padding: 24px var(--side) 16px; }
+.m-scroll { flex: 1; min-height: 0; padding: 0 var(--side) 26px; overflow-y: auto; scrollbar-width: thin; }
+#matlist h2 { margin: 0; font-size: 24px; font-weight: 650; }
+#matlist p { margin: 3px 0 0; font-size: 14px; color: var(--ink-soft); }
+#matlist section { margin-bottom: 14px; }
+.m-big { padding: 14px 16px 8px; border-radius: 18px; background: var(--fill); }
+.m-big header { display: grid; grid-template-columns: 40px 1fr auto; align-items: center; gap: 14px; margin-bottom: 6px; }
+.m-big header svg { width: 40px; height: 40px; }
+#matlist h3 { margin: 0; font-size: 17px; font-weight: 650; }
+.m-big strong { font-size: 34px; font-weight: 650; line-height: 1; font-variant-numeric: tabular-nums; }
+#matlist h4 { margin: 22px 0 4px; font-size: 14px; font-weight: 650; color: var(--accent); }
+#matlist ul { margin: 0; padding: 0; list-style: none; }
+#matlist li { display: flex; justify-content: space-between; align-items: baseline; gap: 14px; padding: 8px 0; border-top: 1px solid var(--fill-2); font-size: 14.5px; }
+#matlist li i { margin-left: 8px; font-style: normal; font-size: 12.5px; color: var(--ink-soft); }
+#matlist li b { font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#matlist footer { padding-top: 12px; border-top: 1px solid var(--fill-2); font-size: 13px; color: var(--ink-soft); }
+@media (prefers-reduced-motion: reduce) { #mats, .m-in, #matlist, #matlist.show { transition-duration: 0.01s; } }

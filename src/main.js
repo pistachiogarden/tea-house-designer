@@ -24,7 +24,8 @@ import { Compass } from './compass.js';
 import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt, standHouses, namedBuildings, labelOf, setLabel, growAtCamp, contentsOf } from './buildings.js';
 import { MenuScene } from './menu.js';
 import { audio } from './audio.js';
-import { redCursors } from './cursor.js';
+import { Materials } from './bill.js';
+import { pressCursors } from './cursor.js';
 import { warmUp } from './warmup.js';
 import { generate, GENERATOR_VERSION, ROOMS } from './generator.js';
 import { specsMarkdown, specsCSV, download } from './exporter.js';
@@ -41,7 +42,7 @@ const easeInOut = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) 
 
 class App {
   async init() {
-    redCursors();
+    pressCursors();
     this.audio = audio;
     const canvas = $('#view');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: true, preserveDrawingBuffer: false });
@@ -99,6 +100,7 @@ class App {
     this.compass = new Compass(this);
     this.wheel = new Wheel(this);
     this.creator = new Creator(this);
+    this.materials = new Materials(this);
     this.menu = new MenuScene(renderer);
     this.grid = this.makeGrid();
     this.walk = null;
@@ -747,7 +749,7 @@ class App {
   // ------------------------------------------------------------------ walk mode
   enterWalk() {
     if (this.walk || this.state !== 'build') return;
-    this.creator.close(true); this.wheel.close(true); this.ui.toggleSettings(false);
+    this.creator.close(true); this.wheel.close(true); this.ui.toggleSettings(false); this.materials.close(true);
     this.selectTool('look', true); this.tools.selected = null;
     this.camFly = null;
     this.tools.cancel();
@@ -806,6 +808,7 @@ class App {
         if (k === 'c') this.tools.copyThing(); else this.tools.paste();
         return;
       }
+      if (k === 'escape' && this.materials.mode && !this.wheel.isOpen) { this.materials.close(); return; }
       if (k === 'escape') {
         // one step back at a time; with nothing left to close, Esc opens the settings in the middle of the screen
         if (this.wheel.isOpen) this.wheel.close();

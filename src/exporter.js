@@ -82,6 +82,17 @@ export function computeSpecs(d) {
   return specs;
 }
 
+/** The same for one building: counted as if nothing else stood on the site. */
+export function buildingSpecs(d, cells) {
+  const mine = new Set(cells), of = (map, keep) => new Map([...map].filter(([k, v]) => keep(v, k))), b = boxOf(d, cells);
+  const indoors = (x, z) => mine.has(cellAtPoint(d, x, z)), one = Object.create(d);
+  one.cells = of(d.cells, (c) => mine.has(c));
+  one.panels = of(d.panels, (p) => d.faceCells(p.axis, p.a, p.b).some((c) => mine.has(c)));
+  one.props = d.props.filter((p) => indoors(p.x, p.z));
+  one.strings = d.strings.filter((s) => indoors((s.a[0] + s.b[0]) / 2, (s.a[2] + s.b[2]) / 2));
+  return { ...computeSpecs(one), size: [b.x1 - b.x0, b.z1 - b.z0] };
+}
+
 /** Outside size and rack spacing of every building that has more than one rack. */
 const buildingSizes = (d) => (isTea(d) ? listBuildings(d).filter((c) => c.some((q) => !isRack(d, q.j))).map((c) => { const b = boxOf(d, c); return { size: `${ftIn(b.x1 - b.x0)} × ${ftIn(b.z1 - b.z0)}`, gap: [...new Set(c.filter((q) => !isRack(d, q.j)).map((q) => gapOf(d, q.j)))].sort((p, q) => p - q).join('" and ') }; }) : []);
 

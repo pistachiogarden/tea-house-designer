@@ -2,6 +2,7 @@
  * The mouse pointer: a clean red arrow with two facets, lit from the left. A hand in the same red takes over on what can be
  * clicked; it presses down on a click, and closes while something is dragged.
  * They are small drawings (32 px, the largest a browser shows everywhere) handed to the style sheet as --cur-*.
+ * vite.config.js writes them into the page itself, so the pointer is red from the first moment, before the game has loaded.
  */
 const INK = '#1c0a0c', RIM = '#ffd0bf', S = 32;
 const rect = (x, y, w, h, r, turn = '') => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${r}"${turn && ` transform="rotate(${turn})"`}/>`;
@@ -31,9 +32,11 @@ const fist = glove(row([[6.6, 10], [11.2, 9], [15.8, 9.3], [20.4, 10.4]], 11) + 
 
 export const CURSORS = { arrow: [arrow, 4, 3, 'default'], point: [point, 11, 6, 'pointer'], press: [press, 11, 6, 'pointer'], open: [open, 16, 16, 'grab'], fist: [fist, 16, 16, 'grabbing'] };
 
-export function redCursors() {
-  const root = document.documentElement, on = (c, v) => document.body.classList.toggle(c, v);
-  for (const [id, [svg, x, y, plain]] of Object.entries(CURSORS)) root.style.setProperty(`--cur-${id}`, `url("data:image/svg+xml,${encodeURIComponent(svg)}") ${x} ${y}, ${plain}`);
+export const cursorCSS = () => `:root{${Object.entries(CURSORS).map(([id, [svg, x, y, plain]]) => `--cur-${id}:url("data:image/svg+xml,${encodeURIComponent(svg)}") ${x} ${y}, ${plain}`).join(';')}}html{cursor:var(--cur-arrow)}`;
+
+/** The hand presses while a button is down, and closes once the mouse moves with it. */
+export function pressCursors() {
+  const on = (c, v) => document.body.classList.toggle(c, v);
   let from = null;
   const up = () => { from = null; on('pressing', false); on('dragging', false); };
   window.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse') { from = [e.clientX, e.clientY]; on('pressing', true); } }, true);

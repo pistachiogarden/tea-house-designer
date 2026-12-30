@@ -6,8 +6,8 @@ import { icon } from './icons.js';
  */
 const R0 = 50, R1 = 118, R2 = 128, R3 = 222;
 const TAU = Math.PI * 2, norm = (a) => ((a % TAU) + TAU) % TAU;
-const xy = (r, a) => [Math.sin(a) * r, -Math.cos(a) * r]; // 0 is up, clockwise
-function sector(r0, r1, a0, a1, gap = 3) {
+export const xy = (r, a) => [Math.sin(a) * r, -Math.cos(a) * r]; // 0 is up, clockwise
+export function sector(r0, r1, a0, a1, gap = 3) {
   const g0 = gap / 2 / r0, g1 = gap / 2 / r1, big = a1 - a0 > Math.PI ? 1 : 0, p = (r, a) => xy(r, a).map((v) => v.toFixed(2)).join(' ');
   return `M${p(r1, a0 + g1)}A${r1} ${r1} 0 ${big} 1 ${p(r1, a1 - g1)}L${p(r0, a1 - g0)}A${r0} ${r0} 0 ${big} 0 ${p(r0, a0 + g0)}Z`;
 }

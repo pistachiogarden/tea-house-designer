@@ -46,7 +46,7 @@ export class UI {
     else if (tool === 'create') html = '<div class="bar-title"><b>Choose a spot</b><span>Click the ground to move it</span></div>' + btn({ id: 'done', label: 'Cancel', icon: 'close', showKey: 'Esc', run: () => app.creator.close() });
     else if (tool === 'move') html = '<div class="bar-title"><b>Moving the building</b><span>Scroll to turn it 15°. Click to set it down</span></div>' + btn({ id: 'done', label: 'Cancel', icon: 'close', showKey: 'Esc', run: () => app.selectTool('look') });
     else if (tool === 'look' && !t) {
-      html = '<div class="bar-hint">Left click to edit</div>';
+      html = '<div class="bar-hint">Left click to edit · Right click a building for its materials</div>';
     } else if (tool === 'look') {
       const n = nameOf(app, t), acts = actionsFor(app, t);
       html = `<div class="bar-title"><b>${esc(n.name || '')}</b><span>${n.size}</span></div><i class="bar-sep"></i>${acts.map((a) => btn({ ...a, dot: a.id === 'color' ? a.cur : a.id === 'paint' ? (a.children.find((c) => c.on) || {}).color : null })).join('')}${btn({ id: 'done', label: 'Close', icon: 'close', key: 'Esc', run: () => { T.selected = null; this.closePop(); this.renderBar(); } })}`;
@@ -217,6 +217,7 @@ export class UI {
     set('#see-sw', s.seeThrough); set('#grid-sw', s.grid); set('#ring-sw', s.ring); set('#zone-sw', s.zone); set('#time-sw', this.app.timePlaying);
   }
   refreshStats() {
+    if (this.app.materials) this.app.materials.refresh();
     const sp = computeSpecs(this.app.design), n = (v, s) => `<div><b>${v}</b><span>${s}</span></div>`;
     $('#stats').innerHTML = n(Object.values(sp.frames).reduce((a, b) => a + b, 0), 'frames') + n(sp.beams, 'beams') + n(sp.plywood, 'plywood sheets') + (sp.halves ? n(sp.halves, 'half sheets') : '') + n(sp.windows, 'windows') + n(sp.doors + sp.doorways, 'doorways');
     this.refreshSeed();

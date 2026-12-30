@@ -164,6 +164,7 @@ export class ToolController {
     this.setRay(e);
     this.mouse.down = true; this.mouse.button = e.button; this.mouse.moved = 0;
     this.mouse.sx = e.clientX; this.mouse.sy = e.clientY;
+    this.second = e.button === 2 && !e.altKey ? { x: e.clientX, y: e.clientY } : null;
     if (e.button !== 0 || e.altKey) { this.mouse.down = false; return; } // Alt+click belongs to the camera
     try { this.app.renderer.domElement.setPointerCapture(e.pointerId); } catch (err) { /* synthetic events */ }
     const press = this.pressFor(e);
@@ -200,10 +201,23 @@ export class ToolController {
     this.call('move_', e);
     if (!e.buttons) this.app.renderer.domElement.style.cursor = this.grabAt() ? 'var(--cur-open)' : this.tool === 'look' && (this.over || this.thingIsDoor()) ? 'var(--cur-point)' : '';
   }
+  /** A right click, as opposed to a right drag: what is the building under it made of? */
+  materials(e) {
+    const t = this.thingAtCursor(), p = t && t.type === 'prop' ? this.d.props.find((q) => q.id === t.id) : null, g = !t && this.ground();
+    let cell = p ? cellAtPoint(this.d, p.x, p.z) : t ? this.app.cellOf(t) : g && cellAtPoint(this.d, g.x, g.z);
+    if (!cell && t && !p) { // a post or a cloth at the very edge: the bay right beside it
+      const h = this.app.controls.pickPoint(this.ray);
+      for (const [x, z] of h ? [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8], [8, 8], [-8, -8], [8, -8], [-8, 8]] : []) cell = cell || cellAtPoint(this.d, h.x / IN + x, h.z / IN + z);
+    }
+    if (cell) this.app.materials.show(cell, e.clientX, e.clientY);
+    else if (p && isSite(p)) this.app.toast(`${kindName(p) || 'This'} has no count: only rack buildings do`);
+  }
   pointerUp(e) {
     this.setRay(e);
     const wasDown = this.mouse.down, p = this.press;
     this.mouse.down = false;
+    if (e.button === 2 && this.second && Math.hypot(e.clientX - this.second.x, e.clientY - this.second.y) < 4) this.materials(e);
+    if (e.button === 2) this.second = null;
     if (e.button !== 0 || !wasDown) return;
     this.press = null;
     if (p && p.mode === 'grab') { this.moveGrab(); this.endGrab(); this.hover = null; this.call('move_', e); return; } // drop the grab's hover: other tools can't read it
