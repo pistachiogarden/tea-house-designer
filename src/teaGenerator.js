@@ -227,10 +227,10 @@ export function redesignRoom(d, cells, seed, rooms, { keeps: more = () => [], cl
   };
   const plan = { rooms: runs, bays: [...new Set(cells.map((c) => c.i))], sideDoors: [], inner: [], front: {} };
   let best = null;
-  const before = d.props;
+  const before = d.props, floor = Math.max(...cells.map((c) => { const l = c.levels.find((q) => d.isFloor(c, q)); return l ? d.surface(c, l) : 0; })); // it may be raised
   for (let k = 0; k < 40; k++) {
     d.props = [...before];
-    const missing = furnish(d, new RNG(`room:${seed}${k ? '#' + k : ''}`), plan, shelves, {}, want, { keeps: paths(k < 12 ? 42 : 26), small: k >= 24, set });
+    const missing = furnish(d, new RNG(`room:${seed}${k ? '#' + k : ''}`), plan, shelves, {}, want, { keeps: paths(k < 12 ? 42 : 26), small: k >= 24, set, floor });
     if (!best || missing.length < best.missing.length) best = { missing, props: d.props };
     if (!missing.length) break;
   }
@@ -245,7 +245,7 @@ export function redesignRoom(d, cells, seed, rooms, { keeps: more = () => [], cl
 
 // ---------------------------------------------------------------------------
 function furnish(d, rng, plan, shelves, ceilOf, want, only = null) {
-  const FY = levelTop(0) + JOIST + PLY_T;
+  const FY = (only && only.floor) || levelTop(0) + JOIST + PLY_T; // the plywood everything stands on
   const fabrics = [rng.pick(FABRICS), rng.pick(FABRICS), rng.pick(FABRICS)], cloth = () => rng.pick(fabrics);
   const add = (type, x, z, rot = 0, { y = FY, color = null, variant = 0 } = {}) => d.props.push({ id: newId(), type, x, y, z, rot, color, variant });
   const taken = [];
