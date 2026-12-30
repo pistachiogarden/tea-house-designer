@@ -34,9 +34,9 @@ export class Stages {
       <header class="sg-head"><h2></h2><p></p></header>
       <nav class="sg-nav" aria-label="Build stages">${STAGES.map(([n], i) => `<button data-s="${i}"><i>${i || '★'}</i><span>${n}</span></button>`).join('')}</nav>
       <div class="sg-tools"><div class="sg-seg" role="group" aria-label="What to show"><button data-alone="0">Built so far</button><button data-alone="1">Only this stage</button></div>
-      <div class="sg-seg" role="group" aria-label="View"><button data-view="corner">Corner</button><button data-view="top">Above</button><button data-view="under">Underneath</button></div><button class="sg-tag on" data-tags>Labels</button></div>`;
+      <div class="sg-seg" role="group" aria-label="View"><button data-view="corner">Corner</button><button data-view="top">Above</button><button data-view="under">Underneath</button></div><div class="sg-seg" role="group" aria-label="Labels"><span>Labels</span><button data-tags="0">Off</button><button data-tags="1">Names</button><button data-tags="2">Every piece</button></div></div>`;
     const q = (s) => this.el.querySelector(s);
-    this.canvas = q('canvas'); this.root = q('.sg-labels'); this.tags = true;
+    this.canvas = q('canvas'); this.root = q('.sg-labels'); this.tags = 2; // 0: no labels, 1: one for every material, 2: also a number on every piece
     const r = (this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true }));
     r.setPixelRatio(Math.min(devicePixelRatio, 2)); r.toneMapping = THREE.NoToneMapping; r.setClearColor('#ffffff');
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false;
@@ -58,9 +58,11 @@ export class Stages {
     this.el.querySelectorAll('[data-s]').forEach((b) => (b.onclick = click(() => this.go(+b.dataset.s))));
     this.el.querySelectorAll('[data-alone]').forEach((b) => (b.onclick = click(() => { this.alone = b.dataset.alone === '1'; this.show(); })));
     this.el.querySelectorAll('[data-view]').forEach((b) => (b.onclick = click(() => this.view(b.dataset.view))));
-    q('[data-tags]').onclick = click((b) => { this.tags = !this.tags; b.classList.toggle('on', this.tags); });
+    this.el.querySelectorAll('[data-tags]').forEach((b) => (b.onclick = click(() => this.setTags(+b.dataset.tags))));
+    this.setTags(this.tags);
     window.addEventListener('resize', () => { if (this.isOpen) this.resize(); });
   }
+  setTags(n) { this.tags = n; this.el.querySelectorAll('[data-tags]').forEach((b) => { b.classList.toggle('on', +b.dataset.tags === n); b.setAttribute('aria-pressed', +b.dataset.tags === n); }); this.moved = true; }
   /** 1 ft squares, a stronger line every 4 ft, fading out into the white. Lines, so it can be looked through from below. */
   makeGrid() {
     const pos = [], col = [], R = 56, white = new THREE.Color('#ffffff'), step = 4, c = new THREE.Color();
@@ -127,6 +129,7 @@ export class Stages {
     if (k === 'escape') { e.preventDefault(); this.app.bill.close(); }
     else if (k >= '0' && k <= '7' && !e.ctrlKey && !e.metaKey) this.go(+k);
     else if (k === 'arrowright' || k === 'arrowleft') { e.preventDefault(); this.go(Math.max(0, Math.min(7, this.stage + (k === 'arrowright' ? 1 : -1)))); }
+    else if (k === 'l') this.setTags((this.tags + 2) % 3);
     else if (k === 'm') { this.app.audio.toggleMute(); this.app.ui.syncMute(); }
   }
   go(n) { if (n === this.stage) return; this.stage = n; this.only = null; this.show(true); this.app.bill.refresh(true); }
@@ -153,12 +156,15 @@ export class Stages {
     this.renderer.shadowMap.needsUpdate = true; this.moved = true;
   }
   view(name, now) {
-    const b = this.bounds, c = b.getCenter(V(0, 0, 0)), r = b.getSize(V(0, 0, 0)).length() / 2, wide = (this.w - this.side - this.left) / this.h;
-    const far = (r / Math.sin(THREE.MathUtils.degToRad(19))) * Math.max(1, 0.92 / wide);
-    const dir = { corner: V(0.72, 0.5, 1), top: V(0.02, 1, 0.12), under: V(0.5, -0.62, 0.9) }[name].normalize();
-    const to = c.clone().addScaledVector(dir, far);
+    const c = this.bounds.getCenter(V(0, 0, 0)), to = this.from({ corner: V(0.72, 0.5, 1), top: V(0.02, 1, 0.12), under: V(0.5, -0.62, 0.9) }[name]);
     if (now) { this.camera.position.copy(to); this.orbit.target.copy(c); this.orbit.update(); this.fly = null; } else this.fly = { t: 0, p: this.camera.position.clone().sub(this.orbit.target), q: this.orbit.target.clone(), to: to.sub(c), c };
     this.moved = true;
+  }
+  /** Where to stand to see all of the building from this side. */
+  from(dir) {
+    const b = this.bounds, c = b.getCenter(V(0, 0, 0)), r = b.getSize(V(0, 0, 0)).length() / 2, wide = (this.w - this.side - this.left) / this.h;
+    const far = (r / Math.sin(THREE.MathUtils.degToRad(19))) * Math.max(1, 0.92 / wide);
+    return c.clone().addScaledVector(dir.clone().normalize(), far);
   }
 
   // ---------------------------------------------------------------- the building
@@ -244,17 +250,17 @@ export class Stages {
       this.add(t, g, `B${t.n + 1}`, V((x0 + x1) / 2, top - BEAM_H / 2, z));
     }
 
-    // 2 and 4: the 2x4s with their sisters and screws · 3 and 5: the plywood on top. Shelves and desks go in with the ceiling.
-    const boards = teaLumber(d), sheets = teaDeckSheets(d), label = { floor: '', ceiling: '', shelf: 'Shelf ' };
+    // 2 and 4: the 2x4s with their sisters and screws · 3 and 5: the plywood on top. Desk and shelf tops go in with the ceiling: they only lie on their beams.
+    const boards = teaLumber(d), sheets = teaDeckSheets(d);
     const at = (role) => (role === 'floor' ? 2 : 4);
     for (const q of boards) {
       const role = boardRole(d, q), s = at(role), kind = q.sister ? 'sister' : q.ft;
-      const t = this.type(`${s}lumber${kind}${role === 'shelf' ? 's' : ''}`, s, q.sister ? 'Sister 2×4' : `${label[role]}2×4`, q.sister ? '4 ft, over a joint' : `${q.ft} ft`, COLORS[kind]);
+      const t = this.type(`${s}lumber${kind}`, s, q.sister ? 'Sister 2×4' : '2×4', q.sister ? '4 ft, over a joint' : `${q.ft} ft`, COLORS[kind]);
       this.add(t, this.box(q.x - 0.75 - ox, q.top - 3.5, q.z0 + 0.06 - oz, q.x + 0.75 - ox, q.top, q.z1 - 0.06 - oz, S[kind]), `${q.sister ? 'S' : q.ft + "'"} ${t.n + 1}`, V(q.x - ox, q.top - 1.75, (q.z0 + q.z1) / 2 - oz));
     }
     for (const q of sheets) {
       const role = roleOf(d, q.i, q.j, q.li), s = at(role) + 1, half = q.half;
-      const t = this.type(`${s}ply${half ? 'h' : ''}${role === 'shelf' ? 's' : ''}`, s, `${label[role]}${half ? 'half sheet' : 'plywood'}`.replace(/^./, (c) => c.toUpperCase()), half ? '4×4, cut from a full sheet' : '4×8, 3/4"', COLORS.ply);
+      const t = this.type(`${s}ply${half ? 'h' : ''}${role === 'shelf' ? 's' : ''}`, s, role === 'shelf' ? 'Desk or shelf top' : half ? 'Half sheet' : 'Plywood', `${half ? '4×4, cut from a full sheet' : '4×8, 3/4"'}${role === 'shelf' ? ', laid on the beams, no screws' : ''}`, COLORS.ply);
       const y = q.top + deckLift(q);
       this.add(t, this.sheet(q.x - ox, y, q.z - oz, q.w - 0.12, q.h - 0.12, 'y', S.ply), `P${t.n + 1}`, V(q.x - ox, y + PLY_T / 2, q.z - oz));
     }
@@ -353,14 +359,14 @@ export class Stages {
     return !!this.behind.get(s.a);
   }
   /** One full label for every material in view, a short tag on each part where there is room. */
-  drawLabels(look) {
+  layLabels(look, top = 70) {
     if (look) this.solid = this.pieces.filter((p) => p.obj.visible && p.obj.isMesh && /ply|wall|sill/.test(p.type.key)).map((p) => p.obj);
     const want = [], v = V(0, 0, 0), eye = this.camera.position;
     const spot = (p, at) => {
       v.copy(at).multiplyScalar(FT); v.y += (p.obj.position.y - p.y) * FT;
       const dist = v.distanceTo(eye); v.project(this.camera);
       const x = ((v.x + 1) / 2) * this.w, y = ((1 - v.y) / 2) * this.h;
-      return v.z > 1 || x < 8 || y < 70 || x > this.w - this.side - 8 || y > this.h - 8 ? null : { x, y, dist, p };
+      return v.z > 1 || x < 8 || y < top || x > this.w - this.side - 8 || y > this.h - 8 ? null : { x, y, dist, p };
     };
     if (this.tags || this.lit) for (const t of this.types.values()) {
       const on = t === this.lit || (this.only ? this.only === t.key : this.stage ? t.stage === this.stage : t.outside);
@@ -372,32 +378,97 @@ export class Stages {
       const step = Math.max(1, Math.floor(spots.length / 24)), open = (s, i) => (spots.length < 40 || i % step === 0) && !this.hidden(s, look);
       const kept = spots.find((s) => s.a === t.main && !this.hidden(s, look)), near = spots.find(open), main = kept && kept.dist < spots[0].dist * 1.35 ? kept : near || spots[0]; // stays with one part for as long as that is a near one
       t.main = main.a;
-      want.push({ ...main, full: true, text: `<b>${t.name}</b> ${near || main === kept ? t.note : 'hidden from this side'}`, color: t.color, order: -1 });
-      if (this.stage || this.only) for (const s of spots) if (s !== main && s.p.tag && !this.hidden(s, look)) want.push({ ...s, text: `<b>${s.p.tag}</b>`, color: t.color, order: s.dist });
+      want.push({ ...main, full: true, name: t.name, note: near || main === kept ? t.note : 'hidden from this side', color: t.color, order: -1 });
+      if (this.tags > 1 && (this.stage || this.only)) for (const s of spots) if (s !== main && s.p.tag && !this.hidden(s, look)) want.push({ ...s, name: s.p.tag, note: '', color: t.color, order: s.dist });
     }
     const one = this.over;
-    if (one && this.mouse) want.push({ x: this.mouse[0], y: this.mouse[1] - 10, full: true, over: true, text: `<b>${one.type.name}${one.tag ? ` ${one.tag}` : ''}</b> ${one.type.note}`, color: one.type.color, order: -2 });
+    if (one && this.mouse) want.push({ x: this.mouse[0], y: this.mouse[1] - 10, full: true, over: true, name: `${one.type.name}${one.tag ? ` ${one.tag}` : ''}`, note: one.type.note, color: one.type.color, order: -2 });
     want.sort((a, b) => a.order - b.order);
-    const taken = [...this.keep], pool = this.pool || (this.pool = []);
-    let n = 0;
+    const taken = [...this.keep], out = [];
     for (const q of want) {
-      if (n >= 90) break;
-      const plain = q.text.replace(/<[^>]+>/g, ''), W = plain.length * (q.full ? 6.7 : 7.4) + (q.full ? 34 : 22), H = 24;
+      if (out.length >= 90) break;
+      const W = (q.name.length + (q.note ? q.note.length + 1 : 0)) * (q.full ? 6.7 : 7.4) + (q.full ? 34 : 22), H = 24;
       let up = 0, r;
       const place = () => { const x = q.full ? Math.max(8 + W / 2, Math.min(this.w - this.side - W / 2 - 8, q.x)) : q.x; return { x, x0: x - W / 2, x1: x + W / 2, y0: q.y - 14 - H - up, y1: q.y - 14 - up }; };
       const hit = () => taken.some((t) => t.x0 < r.x1 + 4 && t.x1 > r.x0 - 4 && t.y0 < r.y1 + 3 && t.y1 > r.y0 - 3);
       for (r = place(); q.full && hit() && up < 260; ) { up += 14; r = place(); } // the full ones move up until they fit
       if (hit()) continue;
       taken.push(r);
+      out.push({ ...q, r });
+    }
+    return out;
+  }
+  drawLabels(look) {
+    const pool = this.pool || (this.pool = []);
+    let n = 0;
+    for (const { r, ...q } of this.layLabels(look)) {
       let e = pool[n];
       if (!e) { e = pool[n] = document.createElement('div'); this.root.append(e); }
       n++;
       const cls = `sg-label${q.full ? ' full' : ''}${q.over ? ' over' : ''}`;
       if (e.className !== cls) e.className = cls;
-      if (e._t !== q.text + q.color) { e.innerHTML = `<i style="background:${q.color}"></i><span>${q.text}</span>`; e._t = q.text + q.color; }
+      const html = `<i style="background:${q.color}"></i><span><b>${q.name}</b> ${q.note}</span>`;
+      if (e._t !== html) { e.innerHTML = html; e._t = html; }
       e.style.transform = `translate(${r.x.toFixed(1)}px,${r.y1.toFixed(1)}px) translate(-50%,-100%)`;
       e.style.setProperty('--stem', `${(q.y - r.y1).toFixed(0)}px`); e.style.setProperty('--sx', `${(q.x - r.x).toFixed(0)}px`);
     }
     for (let i = n; i < pool.length; i++) if (pool[i].className) pool[i].className = '';
+  }
+
+  // ---------------------------------------------------------------- pictures for the PDF
+  /** The whole building and every stage it has, drawn in one go so the screen does not flicker: [{ n, title, note, list, main, small, smallTitle }]. */
+  async pictures() {
+    const was = { stage: this.stage, alone: this.alone, only: this.only, pos: this.camera.position.clone(), q: this.camera.quaternion.clone() }, target = this.orbit.target.clone(), ratio = this.renderer.getPixelRatio(), size = [this.w, this.h, this.side, this.left, this.keep];
+    const out = [], mouse = this.mouse;
+    this.light(null); this.over = null; this.mouse = null; this.fly = null; this.fromList = null;
+    this.camera.clearViewOffset();
+    const shoot = (stage, alone, dir, w, h, labels) => {
+      this.stage = stage; this.alone = alone; this.only = null; this.show();
+      Object.assign(this, { w, h, side: 0, left: 0, keep: [] });
+      this.renderer.setPixelRatio(2); this.renderer.setSize(w, h, false);
+      this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
+      this.camera.position.copy(this.from(dir)); this.camera.lookAt(this.bounds.getCenter(V(0, 0, 0))); this.camera.updateMatrixWorld();
+      this.behind = new Map(); for (const t of this.types.values()) t.main = null;
+      const tags = labels ? this.layLabels(true, 34) : [];
+      this.renderer.render(this.scene, this.camera);
+      const c = document.createElement('canvas'), g = c.getContext('2d');
+      c.width = w * 2; c.height = h * 2;
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(this.canvas, 0, 0, c.width, c.height); g.scale(2, 2);
+      for (const q of tags.reverse()) this.inkLabel(g, q);
+      return c;
+    };
+    // walls, doors and windows: from the corner that shows the most of them
+    const best = (stage) => { let top = -1, dir = null; for (const [x, z] of [[0.72, 1], [-0.72, 1], [0.72, -1], [-0.72, -1]]) {
+      const v = V(x, 0.5, z), eye = this.from(v).multiplyScalar(12);
+      let n = 0;
+      for (const t of this.list(stage)) for (const p of t.items) if (!Array.isArray(p.at)) { const s = p.at, out = Math.abs(s.x) / (this.bounds.max.x * 12) > Math.abs(s.z) / (this.bounds.max.z * 12) ? s.x * eye.x : s.z * eye.z; if (out > 0) n += p.type.key === 'door' ? 3 : 1; }
+      if (n > top) { top = n; dir = v; }
+    } return dir; };
+    const corner = V(0.72, 0.5, 1), under = V(0.5, -0.62, 0.9);
+    for (let n = 0; n < STAGES.length; n++) {
+      const list = this.list(n);
+      if (n && !list.length) continue;
+      const dir = n > 5 ? best(n) : corner, below = n === 2 || n === 3;
+      out.push({ n, title: STAGES[n][0], note: STAGES[n][1], list, main: shoot(n, false, dir, 880, 790, this.tags > 0), small: n > 1 ? shoot(n, !below, below ? under : dir, 400, 320, false) : null, smallTitle: below ? 'From underneath' : 'This stage on its own' });
+    }
+    Object.assign(this, { stage: was.stage, alone: was.alone, only: was.only, mouse });
+    [this.w, this.h, this.side, this.left, this.keep] = size;
+    this.renderer.setPixelRatio(ratio); this.show(); this.resize();
+    this.camera.position.copy(was.pos); this.camera.quaternion.copy(was.q); this.orbit.target.copy(target); this.behind = new Map(); this.moved = true; this.frame(0);
+    const jpeg = async (c) => c && { w: c.width, h: c.height, bytes: new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88))).arrayBuffer()) };
+    await Promise.all(out.flatMap((q) => ['main', 'small'].map(async (k) => { q[k] = await jpeg(q[k]); })));
+    return out;
+  }
+  /** A label, drawn into a picture. */
+  inkLabel(g, { r, x, y, name, note, color, full }) {
+    const px = full ? 12.5 : 11.5, font = '"Segoe UI", Arial, sans-serif', dark = '#2b221d', h = full ? 25 : 20;
+    g.font = `700 ${px}px ${font}`; const a = g.measureText(name).width; g.font = `400 ${px}px ${font}`; const b = note ? g.measureText(note).width + 5 : 0;
+    const w = a + b + 30, x0 = r.x - w / 2, y0 = r.y1 - h;
+    if (full) { g.strokeStyle = dark; g.lineWidth = 1.4; g.beginPath(); g.moveTo(x, y0 + h); g.lineTo(x, y); g.stroke(); }
+    g.beginPath(); g.roundRect(x0, y0, w, h, h / 2); g.fillStyle = full ? dark : 'rgba(255,255,255,0.93)'; g.fill();
+    if (!full) { g.strokeStyle = '#d0c8bf'; g.lineWidth = 1; g.stroke(); }
+    g.beginPath(); g.arc(x0 + 12, y0 + h / 2, 4, 0, 7); g.fillStyle = color; g.fill();
+    g.textBaseline = 'middle'; g.fillStyle = full ? '#ffffff' : dark; g.font = `700 ${px}px ${font}`; g.fillText(name, x0 + 21, y0 + h / 2 + 0.5);
+    if (note) { g.fillStyle = full ? '#e9ded3' : dark; g.font = `400 ${px}px ${font}`; g.fillText(note, x0 + 26 + a, y0 + h / 2 + 0.5); }
   }
 }

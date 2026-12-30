@@ -1,9 +1,8 @@
-import { ftIn } from './config.js';
 import { isTea } from './layout.js';
 import { STAGES } from './stages.js';
-import { buildingSpecs } from './exporter.js';
+import { buildingSpecs, download } from './exporter.js';
 import { buildingAt, labelOf } from './buildings.js';
-import { PROP_TYPES } from './furniture.js';
+import { materialGroups, materialsMarkdown, stagesPdf, sizeText } from './materialList.js';
 import { sector, xy } from './wheel.js';
 import { icon } from './icons.js';
 
@@ -92,22 +91,35 @@ export class Materials {
     const big = (k, n, title, rows) => `<section class="m-big"><header>${art(k)}<h3>${title}</h3><strong>${n}</strong></header><ul>${rows}</ul></section>`;
     const group = (title, rows) => (rows ? `<section><h4>${title}</h4><ul>${rows}</ul></section>` : '');
     const S = this.app.stages, stage = S.isOpen ? S.stage : 0;
-    const props = Object.entries(s.props).map(([t, n]) => [(PROP_TYPES[t] || {}).name || t, n]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    this.list.innerHTML = `<header class="m-top"><div><h2>${esc(name)}</h2><p>${stage ? `Stage ${stage}: ${STAGES[stage][0]}` : `${ftIn(s.size[0])} × ${ftIn(s.size[1])}, ${ftIn(s.footprint.h)} tall`}</p></div><button class="ib" title="Back to Mars (Esc)" aria-label="Back to Mars">${icon('close', 18)}</button></header><div class="m-scroll">`
+    this.list.innerHTML = `<header class="m-top"><div><h2>${esc(name)}</h2><p>${stage ? `Stage ${stage}: ${STAGES[stage][0]}` : sizeText(s)}</p></div><button class="ib" title="Back to Mars (Esc)" aria-label="Back to Mars">${icon('close', 18)}</button></header><div class="m-scroll">`
       + (stage ? this.stageList(S) : ''
-      + big('plywood', s.plywood, 'Plywood', row('Floors and ceilings', s.decks + Math.ceil(s.halves / 2), s.halves ? `${Math.ceil(s.halves / 2)} cut into 4×4 halves` : '') + row('Walls', s.wallSheets, s.paintedSheets ? `${s.paintedSheets} painted` : '') + row('Doors', s.doors) + row('T25 wood screws', s.deckScrews, '3 in each 2×4 under a sheet'))
-      + big('uprights', s.uprights, 'Uprights', Object.entries(s.frames).map(([h, n]) => row(`${ftIn(+h)} tall frames`, n, `${ftIn(d.depth)} deep`)).join('') + row('Posts', s.posts, '2 in each frame'))
-      + big('beams', s.beams, 'Orange beams', row(`${ftIn(d.span)} beams`, s.beams) + row('Safety pins', s.pins, '2 for each beam'))
-      + big('lumber', s.joists, '2×4s', row('16 ft', s.lumber[16]) + row('8 ft', s.lumber[8], s.lumberCut ? `${s.lumberCut} cut to fit` : '') + row('4 ft', s.lumber[4], s.sisters ? (s.sisters === s.lumber[4] ? 'sisters over the joints' : `${s.sisters} are sisters`) : '') + row('Structural screws', s.structural, 'with washers, into the uprights') + row('Sister screws', s.sisterScrews, 'about, 4 into each board'))
-      + group('Also needed', row('Window sheets', s.windows, '4×8 polycarbonate') + row('Doorway openings', s.doorways) + row('Hinge and handle sets', s.doors) + row('Anchor bolts', s.anchors) + row('Wall and window screws', s.screws, 'about') + row('Fabric', s.cloths && `${Math.ceil(s.clothSqFt)} sq ft`) + row('String lights', s.stringFt && `${Math.ceil(s.stringFt)} ft`))
-      + group('Furniture', props.map(([n, k]) => row(esc(n), k)).join(''))
-      + `<footer>About ${s.weightLb.toLocaleString()} lb of racks, sheets and 2×4s</footer>`) + '</div>';
+      + materialGroups(d, s).map((g) => (g.n ? big(g.key, g.n, g.title, g.rows.map((r) => row(...r)).join('')) : group(g.title, g.rows.map((r) => row(esc(r[0]), r[1], r[2])).join('')))).join('')
+      + `<footer>About ${s.weightLb.toLocaleString()} lb of racks, sheets and 2×4s</footer>`) + `</div><div class="m-export"><span>Export</span><button data-x="md" title="A markdown file with every material, in total and stage by stage">${icon('doc', 17)}Materials list</button>${S.isOpen ? `<button data-x="pdf" title="A PDF with a page for every build stage">${icon('building', 17)}Build stages PDF</button>` : ''}</div>`;
+    this.list.querySelectorAll('[data-x]').forEach((q) => (q.onclick = () => this.export(q.dataset.x, d, s, name, q)));
     this.list.querySelectorAll('[data-m]').forEach((b) => {
       b.onpointerenter = () => S.point(b.dataset.m); b.onpointerleave = () => S.point(null);
       b.onclick = () => { S.isolate(b.dataset.m); this.list.querySelectorAll('[data-m]').forEach((q) => { q.classList.toggle('on', S.only === q.dataset.m); q.setAttribute('aria-pressed', S.only === q.dataset.m); }); this.app.audio.play('click', { volume: 0.4 }); };
     });
     this.list.querySelector('.m-scroll').scrollTop = y;
     this.list.querySelector('.ib').onclick = () => this.close();
+  }
+  async export(kind, d, s, name, button) {
+    const S = this.app.stages, file = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    this.app.audio.play('select', { volume: 0.4 });
+    if (kind === 'md') {
+      const stages = S.isOpen ? STAGES.map(([title, note], n) => ({ n, title, note, list: n ? S.list(n) : [] })).filter((q) => q.list.length) : [];
+      download(`${file}-materials.md`, materialsMarkdown(d, s, name, stages), 'text/markdown');
+      this.app.toast('Materials list saved to your downloads');
+      return;
+    }
+    button.disabled = true;
+    try {
+      this.app.toast('Drawing the pages…');
+      await new Promise((r) => setTimeout(r, 60)); // so that shows first
+      download(`${file}-build-stages.pdf`, stagesPdf(d, s, name, await S.pictures()));
+      this.app.toast('Build stages saved to your downloads');
+    } catch (e) { console.error(e); this.app.toast('The PDF could not be made. Please try again.'); }
+    button.disabled = false;
   }
   /** The materials of one stage. Pointing at one lights it up in the building, a click shows it alone. */
   stageList(S) {

@@ -1,6 +1,6 @@
 import { POST, levelTop, ftIn, SHEET_L, SHEET_W, HOLE_PITCH } from './config.js';
 import { PROP_TYPES } from './furniture.js';
-import { structuralScrews, deckScrews } from './fasten.js';
+import { structuralScrews, deckScrews, roleOf } from './fasten.js';
 import { isSite } from './site.js';
 import { cellAtPoint } from './layout.js';
 import { listBuildings, boxOf } from './buildings.js';
@@ -11,7 +11,7 @@ export function computeSpecs(d) {
   const tea = isTea(d);
   const e = d.extents();
   const specs = {
-    bays: [...d.cells.values()].filter((c) => isRack(d, c.j)).length, lumber: { 16: 0, 8: 0, 4: 0 }, joists: 0, sisters: 0, sisterScrews: 0, lumberCut: 0, structural: 0, deckScrews: 0, halves: 0,
+    bays: [...d.cells.values()].filter((c) => isRack(d, c.j)).length, lumber: { 16: 0, 8: 0, 4: 0 }, joists: 0, sisters: 0, sisterScrews: 0, lumberCut: 0, structural: 0, deckScrews: 0, shelfTops: 0, halves: 0,
     footprint: null,
     frames: {}, posts: 0, beams: 0, decks: 0, wallSheets: 0, paintedSheets: 0, windows: 0, doors: 0, doorways: 0,
     connectors: 0, pins: 0, anchors: 0, screws: 0, props: {}, stringFt: 0, bulbs: 0, levels: {}, bayTable: [],
@@ -42,6 +42,8 @@ export function computeSpecs(d) {
     specs.halves = sheets.filter((s) => s.half).length;
     specs.decks = sheets.length - specs.halves;
     const boards = teaLumber(d);
+    const tops = sheets.filter((q) => roleOf(d, q.i, q.j, q.li) === 'shelf');
+    specs.shelfTops = tops.filter((q) => !q.half).length + Math.ceil(tops.filter((q) => q.half).length / 2);
     specs.structural = structuralScrews(d, boards).length;
     specs.deckScrews = deckScrews(d, sheets, boards, deckLift).length;
     for (const q of boards) {

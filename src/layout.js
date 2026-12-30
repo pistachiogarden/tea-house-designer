@@ -257,7 +257,7 @@ export function stockFor(len) {
 /**
  * 2x4s on edge at 24" centres. Under floors and ceilings they lie across the beams in one line from the front of the building
  * to the back: boards butt end to end, and a 4 ft sister on the side is screwed into both. The joints alternate between the
- * two ends from one line to the next. Under desks and shelves single boards fit in between, flush with the beams.
+ * two ends from one line to the next. Desks and shelves have none: their plywood just lies on the beams.
  * Each board: { ft, x, z0, z1, top, sister, edge: -1 or 1 along the side of a section, out: the open side of a sister, i, parts: the rows it passes, [{ j, li, z0, z1 }] }.
  */
 export function teaLumber(d) {
@@ -283,8 +283,7 @@ export function teaLumber(d) {
   };
   for (const c of d.cells.values()) c.levels.forEach((lv, li) => {
     if (!lv.deck || !lv.front || !lv.back) return;
-    if (!d.onJoists(c, lv)) { lay(c.i, [{ j: c.j, li }], lineZ(d, c.j) + 0.9, lineZ(d, c.j + 1) - 0.9, levelTop(lv.hole)); return; }
-    if (rowAt(c.i, c.j - 1, lv.hole)) return; // part of the line that starts further forward
+    if (!d.onJoists(c, lv) || rowAt(c.i, c.j - 1, lv.hole)) return; // a desk, or part of the line that starts further forward
     const rows = [];
     for (let j = c.j, r; (r = rowAt(c.i, j, lv.hole)); j++) rows.push(r);
     lay(c.i, rows, lineZ(d, c.j) - HP, lineZ(d, rows[rows.length - 1].j + 1) + HP, levelTop(lv.hole) + JOIST);

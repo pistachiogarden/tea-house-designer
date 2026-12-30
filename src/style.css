@@ -286,7 +286,7 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border: 0; bord
 .w-hub.act.named .ic { display: none; }
 
 /* ---------------- messages ---------------- */
-#toast { position: absolute; left: 50%; top: 116px; transform: translate(-50%, -16px); opacity: 0; padding: 10px 18px; border-radius: 13px; background: var(--glass-2); border: 1px solid var(--edge); color: var(--ink); font-size: 14px; pointer-events: none; transition: opacity 0.25s, transform 0.4s var(--spring); max-width: min(560px, 90vw); text-align: center; }
+#toast { position: absolute; z-index: 8; left: 50%; top: 116px; transform: translate(-50%, -16px); opacity: 0; padding: 10px 18px; border-radius: 13px; background: var(--glass-2); border: 1px solid var(--edge); color: var(--ink); font-size: 14px; pointer-events: none; transition: opacity 0.25s, transform 0.4s var(--spring); max-width: min(560px, 90vw); text-align: center; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 #walk-hint { position: absolute; bottom: 24px; left: 50%; transform: translateX(-50%); padding: 11px 16px; border-radius: 14px; background: var(--glass); backdrop-filter: blur(16px); color: var(--ink-soft); font-size: 13px; pointer-events: none; white-space: nowrap; }
 #walk-hint kbd { color: var(--ink); margin: 0 3px 0 12px; } #walk-hint kbd:first-child { margin-left: 0; }
@@ -416,11 +416,10 @@ body.dragging, body.dragging :not(input[type=text], textarea) { cursor: var(--cu
 .sg-tools { position: absolute; left: 0; right: max(33.334vw, 320px); bottom: 20px; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; pointer-events: none; }
 .sg-tools > * { pointer-events: auto; }
 .sg-seg { display: flex; padding: 3px; border-radius: 999px; background: #fff; border: 1px solid var(--edge); box-shadow: 0 6px 20px rgba(60, 40, 25, 0.08); }
-.sg-seg button, .sg-tag { padding: 8px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 550; }
-.sg-seg button:hover, .sg-tag:hover { background: var(--fill); }
-.sg-seg button.on, .sg-tag.on { background: #2b221d; color: #fff; }
+.sg-seg button { padding: 8px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 550; }
+.sg-seg button:hover { background: var(--fill); }
+.sg-seg button.on { background: #2b221d; color: #fff; }
 .sg-seg button:disabled { opacity: 0.4; background: none; color: inherit; }
-.sg-tag { background: #fff; border: 1px solid var(--edge); }
 #stages button:focus-visible, #matlist button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .sg-label { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px 0 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.92); border: 1px solid #d9d2ca; font-size: 11.5px; white-space: nowrap; color: #2b221d; }
 .sg-labels > div:not(.sg-label) { display: none; }
@@ -443,3 +442,9 @@ body.dragging, body.dragging :not(input[type=text], textarea) { cursor: var(--cu
 @media (max-width: 1100px) { .sg-nav button:not(.on) span { display: none; } .sg-nav button:not(.on) { padding: 5px; justify-self: start; } }
 @media (max-width: 900px) { .sg-head { left: 4px; right: max(33.334vw, 320px); } .sg-head h2 { font-size: 18px; } }
 @media (prefers-reduced-motion: reduce) { #stages { transition-duration: 0.01s; } }
+.sg-seg span { align-self: center; padding: 0 4px 0 12px; font-size: 13px; color: var(--ink-soft); }
+.m-export { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 14px var(--side) 18px; border-top: 1px solid var(--fill-2); }
+.m-export span { margin-right: 4px; font-size: 13.5px; color: var(--ink-soft); }
+.m-export button { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px 14px; border-radius: 999px; background: #2b221d; color: #fff; font-size: 13.5px; font-weight: 600; white-space: nowrap; transition: background 0.12s; }
+.m-export button:hover { background: #c04a1c; }
+.m-export button:disabled { opacity: 0.5; }

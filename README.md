@@ -27,7 +27,7 @@ A cozy 3D designer for buildings made from teardrop pallet racks and uncut 4×8 
 | Click | Add things to what you point at |
 | Drag | Rotate the view, or move the item you grab |
 | Scroll | Zoom, or turn the item you are holding |
-| Right-click a building | Its plywood, uprights, orange beams and 2×4s, counted; click the circle to see the building on its own, built up in seven stages with every part labelled |
+| Right-click a building | Its plywood, uprights, orange beams and 2×4s, counted; click the circle to see the building on its own, built up in seven stages with every part labelled. Export there saves a markdown materials list, or a PDF with a page per stage |
 | Right-drag / middle-drag | Look around / pan |
 | W A S D | Move |
 | V | Walk from where the camera is, looking the same way; V again goes back to building from there |
