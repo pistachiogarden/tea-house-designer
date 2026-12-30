@@ -1,4 +1,6 @@
 import { ftIn } from './config.js';
+import { isTea } from './layout.js';
+import { STAGES } from './stages.js';
 import { buildingSpecs } from './exporter.js';
 import { buildingAt, labelOf } from './buildings.js';
 import { PROP_TYPES } from './furniture.js';
@@ -7,7 +9,7 @@ import { icon } from './icons.js';
 
 /**
  * What a building is made of. A right click opens a circle at the mouse with the four big counts; a click on it opens the
- * whole list over the right third of the screen, which stays, and stays up to date, while you look around and build.
+ * building on its own in white space, stage by stage (stages.js), with the whole list over the right third of the screen.
  */
 const R0 = 54, R1 = 142, S = R1 + 8, QUARTER = Math.PI / 2;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -50,11 +52,14 @@ export class Materials {
     this.hide(this.ring);
     this.refresh(true);
     this.reveal(this.list);
+    const d = this.app.design;
+    if (isTea(d)) { this.app.stages.open(buildingAt(d, ...this.at)); this.refresh(true); } // the list first: the view leaves room for it
     this.app.audio.play('select', { volume: 0.4 }); this.app.audio.play('swish', { volume: 0.2 });
   }
   close(silent) {
     if (!this.mode) return;
     this.mode = null; this.at = null;
+    this.app.stages.close();
     this.hide(this.ring); this.hide(this.list);
     if (!silent) this.app.audio.play('close', { volume: 0.35 });
   }
@@ -78,24 +83,36 @@ export class Materials {
       segs += `<path d="${sector(R0 + 5, R1, (i - 0.5) * QUARTER, (i + 0.5) * QUARTER)}"/>`;
       html += `<div class="m-part" style="left:${(x + S).toFixed(1)}px;top:${(y + S).toFixed(1)}px">${art(k)}<strong>${n}</strong><span>${label}</span></div>`;
     });
-    this.ring.setAttribute('aria-label', `${name}: ${parts.map(([, n, l]) => `${n} ${l}`).join(', ')}. Open the full list`);
-    this.ring.innerHTML = `<div class="m-in"><svg class="m-segs" viewBox="${-S} ${-S} ${S * 2} ${S * 2}" aria-hidden="true">${segs}</svg>${html}<div class="m-hub"><b>${esc(name)}</b><span>Full list</span></div></div>`;
+    this.ring.setAttribute('aria-label', `${name}: ${parts.map(([, n, l]) => `${n} ${l}`).join(', ')}. See it built, stage by stage`);
+    this.ring.innerHTML = `<div class="m-in"><svg class="m-segs" viewBox="${-S} ${-S} ${S * 2} ${S * 2}" aria-hidden="true">${segs}</svg>${html}<div class="m-hub"><b>${esc(name)}</b><span>See it built</span></div></div>`;
   }
   drawList(d, s, name, top) {
     const was = this.list.querySelector('.m-scroll'), y = top || !was ? 0 : was.scrollTop;
     const row = (label, n, note = '') => (n ? `<li><span>${label}${note && `<i>${note}</i>`}</span><b>${typeof n === 'number' ? n.toLocaleString() : n}</b></li>` : '');
     const big = (k, n, title, rows) => `<section class="m-big"><header>${art(k)}<h3>${title}</h3><strong>${n}</strong></header><ul>${rows}</ul></section>`;
     const group = (title, rows) => (rows ? `<section><h4>${title}</h4><ul>${rows}</ul></section>` : '');
+    const S = this.app.stages, stage = S.isOpen ? S.stage : 0;
     const props = Object.entries(s.props).map(([t, n]) => [(PROP_TYPES[t] || {}).name || t, n]).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
-    this.list.innerHTML = `<header class="m-top"><div><h2>${esc(name)}</h2><p>${ftIn(s.size[0])} × ${ftIn(s.size[1])}, ${ftIn(s.footprint.h)} tall</p></div><button class="ib" title="Close (Esc)" aria-label="Close">${icon('close', 18)}</button></header><div class="m-scroll">`
-      + big('plywood', s.plywood, 'Plywood', row('Floors and ceilings', s.decks + Math.ceil(s.halves / 2), s.halves ? `${Math.ceil(s.halves / 2)} cut into 4×4 halves` : '') + row('Walls', s.wallSheets, s.paintedSheets ? `${s.paintedSheets} painted` : '') + row('Doors', s.doors))
+    this.list.innerHTML = `<header class="m-top"><div><h2>${esc(name)}</h2><p>${stage ? `Stage ${stage}: ${STAGES[stage][0]}` : `${ftIn(s.size[0])} × ${ftIn(s.size[1])}, ${ftIn(s.footprint.h)} tall`}</p></div><button class="ib" title="Back to Mars (Esc)" aria-label="Back to Mars">${icon('close', 18)}</button></header><div class="m-scroll">`
+      + (stage ? this.stageList(S) : ''
+      + big('plywood', s.plywood, 'Plywood', row('Floors and ceilings', s.decks + Math.ceil(s.halves / 2), s.halves ? `${Math.ceil(s.halves / 2)} cut into 4×4 halves` : '') + row('Walls', s.wallSheets, s.paintedSheets ? `${s.paintedSheets} painted` : '') + row('Doors', s.doors) + row('T25 wood screws', s.deckScrews, '3 in each 2×4 under a sheet'))
       + big('uprights', s.uprights, 'Uprights', Object.entries(s.frames).map(([h, n]) => row(`${ftIn(+h)} tall frames`, n, `${ftIn(d.depth)} deep`)).join('') + row('Posts', s.posts, '2 in each frame'))
       + big('beams', s.beams, 'Orange beams', row(`${ftIn(d.span)} beams`, s.beams) + row('Safety pins', s.pins, '2 for each beam'))
-      + big('lumber', s.joists, '2×4s', row('16 ft', s.lumber[16]) + row('8 ft', s.lumber[8], s.lumberCut ? `${s.lumberCut} cut to fit` : '') + row('4 ft', s.lumber[4], s.sisters ? (s.sisters === s.lumber[4] ? 'sisters over the joints' : `${s.sisters} are sisters`) : '') + row('Sister screws', s.sisterScrews, 'about, 4 into each board'))
-      + group('Also needed', row('Window sheets', s.windows, '4×8 polycarbonate') + row('Doorway openings', s.doorways) + row('Hinge and handle sets', s.doors) + row('Anchor bolts', s.anchors) + row('Screws', s.screws, 'about') + row('Fabric', s.cloths && `${Math.ceil(s.clothSqFt)} sq ft`) + row('String lights', s.stringFt && `${Math.ceil(s.stringFt)} ft`))
+      + big('lumber', s.joists, '2×4s', row('16 ft', s.lumber[16]) + row('8 ft', s.lumber[8], s.lumberCut ? `${s.lumberCut} cut to fit` : '') + row('4 ft', s.lumber[4], s.sisters ? (s.sisters === s.lumber[4] ? 'sisters over the joints' : `${s.sisters} are sisters`) : '') + row('Structural screws', s.structural, 'with washers, into the uprights') + row('Sister screws', s.sisterScrews, 'about, 4 into each board'))
+      + group('Also needed', row('Window sheets', s.windows, '4×8 polycarbonate') + row('Doorway openings', s.doorways) + row('Hinge and handle sets', s.doors) + row('Anchor bolts', s.anchors) + row('Wall and window screws', s.screws, 'about') + row('Fabric', s.cloths && `${Math.ceil(s.clothSqFt)} sq ft`) + row('String lights', s.stringFt && `${Math.ceil(s.stringFt)} ft`))
       + group('Furniture', props.map(([n, k]) => row(esc(n), k)).join(''))
-      + `<footer>About ${s.weightLb.toLocaleString()} lb of racks, sheets and 2×4s</footer></div>`;
+      + `<footer>About ${s.weightLb.toLocaleString()} lb of racks, sheets and 2×4s</footer>`) + '</div>';
+    this.list.querySelectorAll('[data-m]').forEach((b) => {
+      b.onpointerenter = () => S.point(b.dataset.m); b.onpointerleave = () => S.point(null);
+      b.onclick = () => { S.isolate(b.dataset.m); this.list.querySelectorAll('[data-m]').forEach((q) => { q.classList.toggle('on', S.only === q.dataset.m); q.setAttribute('aria-pressed', S.only === q.dataset.m); }); this.app.audio.play('click', { volume: 0.4 }); };
+    });
     this.list.querySelector('.m-scroll').scrollTop = y;
     this.list.querySelector('.ib').onclick = () => this.close();
+  }
+  /** The materials of one stage. Pointing at one lights it up in the building, a click shows it alone. */
+  stageList(S) {
+    const list = S.list();
+    if (!list.length) return '<p class="m-none">This building has none of these.</p>';
+    return `<div class="m-stage">${list.map((t) => `<button data-m="${t.key}" aria-pressed="false"><i style="background:${t.color}"></i><span><b>${t.name}</b><small>${t.note}</small></span><strong>${t.n.toLocaleString()}</strong></button>`).join('')}</div><p class="m-tip">Point at a material to light it up. Click it to see it alone.</p>`;
   }
 }

@@ -217,7 +217,7 @@ export class UI {
     set('#see-sw', s.seeThrough); set('#grid-sw', s.grid); set('#ring-sw', s.ring); set('#zone-sw', s.zone); set('#time-sw', this.app.timePlaying);
   }
   refreshStats() {
-    if (this.app.materials) this.app.materials.refresh();
+    if (this.app.bill) this.app.bill.refresh();
     const sp = computeSpecs(this.app.design), n = (v, s) => `<div><b>${v}</b><span>${s}</span></div>`;
     $('#stats').innerHTML = n(Object.values(sp.frames).reduce((a, b) => a + b, 0), 'frames') + n(sp.beams, 'beams') + n(sp.plywood, 'plywood sheets') + (sp.halves ? n(sp.halves, 'half sheets') : '') + n(sp.windows, 'windows') + n(sp.doors + sp.doorways, 'doorways');
     this.refreshSeed();

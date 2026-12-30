@@ -258,7 +258,7 @@ export function stockFor(len) {
  * 2x4s on edge at 24" centres. Under floors and ceilings they lie across the beams in one line from the front of the building
  * to the back: boards butt end to end, and a 4 ft sister on the side is screwed into both. The joints alternate between the
  * two ends from one line to the next. Under desks and shelves single boards fit in between, flush with the beams.
- * Each board: { ft, x, z0, z1, top, sister, i, parts: the rows it passes, [{ j, li, z0, z1 }] }.
+ * Each board: { ft, x, z0, z1, top, sister, edge: -1 or 1 along the side of a section, out: the open side of a sister, i, parts: the rows it passes, [{ j, li, z0, z1 }] }.
  */
 export function teaLumber(d) {
   const out = [], n = Math.round(d.span / 24);
@@ -268,14 +268,15 @@ export function teaLumber(d) {
   };
   const lay = (i, rows, z0, z1, top) => {
     const x0 = lineX(d, i) + HP, stock = stockFor(z1 - z0);
-    const put = (ft, x, a, b, sister) => out.push({ ft, x, z0: a, z1: b, top, sister, i, parts: rows.map((r, q) => ({ ...r, z0: q ? Math.max(a, lineZ(d, r.j)) : a, z1: q < rows.length - 1 ? Math.min(b, lineZ(d, r.j + 1)) : b })).filter((r) => r.z1 - r.z0 > 0.01) });
+    const put = (ft, x, a, b, sister, edge, side = 0) => out.push({ ft, x, z0: a, z1: b, top, sister, edge, out: side, i, parts: rows.map((r, q) => ({ ...r, z0: q ? Math.max(a, lineZ(d, r.j)) : a, z1: q < rows.length - 1 ? Math.min(b, lineZ(d, r.j + 1)) : b })).filter((r) => r.z1 - r.z0 > 0.01) });
     for (let k = 0; k <= n; k++) {
       const x = Math.min(x0 + d.span - 1.25, Math.max(x0 + 1.25, x0 + k * 24)), order = k % 2 ? [...stock].reverse() : stock;
       let z = z0;
       order.forEach((ft, q) => {
         const e = q === order.length - 1 ? z1 : Math.min(z1, z + ft * 12);
-        put(ft, x, z, e, false);
-        if (q) put(4, x + (k === n ? -1.5 : 1.5), Math.max(z0, z - 24), Math.min(z1, z + 24), true);
+        const edge = k === 0 ? -1 : k === n ? 1 : 0, side = k === n ? -1 : 1;
+        put(ft, x, z, e, false, edge);
+        if (q) put(4, x + side * 1.5, Math.max(z0, z - 24), Math.min(z1, z + 24), true, edge, side);
         z = e;
       });
     }

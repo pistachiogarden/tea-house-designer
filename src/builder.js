@@ -300,7 +300,7 @@ export class StructureBuilder {
           A.plyFace.end();
         }
         if (q.sister) for (const s of [-1, 1]) for (const [u, v] of [[5, 0.9], [5, 2.6], [17, 0.9], [17, 2.6]]) { // the screws, half on each board
-          const z = (q.z0 + q.z1) / 2 + s * u, side = Math.sign(q.x - lineX(d, q.i) - d.span / 2) > 0 && q.x > lineX(d, q.i) + d.span - 3 ? -1 : 1, x = q.x + side * 0.75;
+          const z = (q.z0 + q.z1) / 2 + s * u, x = q.x + q.out * 0.75;
           A.zinc.begin(); aabb(x - 0.06, q.top - v - 0.2, z - 0.2, x + 0.06, q.top - v + 0.2, z + 0.2, all6({ acc: A.zinc }), WHITE, this.birth(`beam:joist:${q.i},${q.parts[0].j}:${Math.round(q.x * 2)}:${Math.round(q.parts[0].z0)}:${q.top}`, [q.x, q.top, z])); A.zinc.end();
         }
       }

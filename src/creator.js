@@ -24,7 +24,7 @@ export class Creator {
   open({ replace = null, cell = null, at = null } = {}) {
     const app = this.app, T = app.tools, m = T.mouse;
     if (app.state !== 'build') return;
-    app.ui.closePop(); app.materials.close(true);
+    app.ui.closePop(); app.bill.close(true);
     const g = at || T.ground();
     this.aim = g && Math.hypot(g.x, g.z) < (app.design.site ? 4200 : 3000) ? { x: g.x, z: g.z } : { x: 0, z: 0 };
     this.under = null;

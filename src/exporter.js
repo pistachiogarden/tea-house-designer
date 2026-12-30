@@ -1,16 +1,17 @@
 import { POST, levelTop, ftIn, SHEET_L, SHEET_W, HOLE_PITCH } from './config.js';
 import { PROP_TYPES } from './furniture.js';
+import { structuralScrews, deckScrews } from './fasten.js';
 import { isSite } from './site.js';
 import { cellAtPoint } from './layout.js';
 import { listBuildings, boxOf } from './buildings.js';
-import { isTea, isRack, gapOf, frontZ, backZ, teaDeckSheets, teaLumber, clothSpot } from './layout.js';
+import { isTea, isRack, gapOf, frontZ, backZ, teaDeckSheets, teaLumber, deckLift, clothSpot } from './layout.js';
 
 /** Bill of materials + dimensions computed straight from the design data. */
 export function computeSpecs(d) {
   const tea = isTea(d);
   const e = d.extents();
   const specs = {
-    bays: [...d.cells.values()].filter((c) => isRack(d, c.j)).length, lumber: { 16: 0, 8: 0, 4: 0 }, joists: 0, sisters: 0, sisterScrews: 0, lumberCut: 0, halves: 0,
+    bays: [...d.cells.values()].filter((c) => isRack(d, c.j)).length, lumber: { 16: 0, 8: 0, 4: 0 }, joists: 0, sisters: 0, sisterScrews: 0, lumberCut: 0, structural: 0, deckScrews: 0, halves: 0,
     footprint: null,
     frames: {}, posts: 0, beams: 0, decks: 0, wallSheets: 0, paintedSheets: 0, windows: 0, doors: 0, doorways: 0,
     connectors: 0, pins: 0, anchors: 0, screws: 0, props: {}, stringFt: 0, bulbs: 0, levels: {}, bayTable: [],
@@ -40,7 +41,10 @@ export function computeSpecs(d) {
     const sheets = teaDeckSheets(d);
     specs.halves = sheets.filter((s) => s.half).length;
     specs.decks = sheets.length - specs.halves;
-    for (const q of teaLumber(d)) {
+    const boards = teaLumber(d);
+    specs.structural = structuralScrews(d, boards).length;
+    specs.deckScrews = deckScrews(d, sheets, boards, deckLift).length;
+    for (const q of boards) {
       specs.lumber[q.ft]++; specs.joists++;
       if (q.sister) { specs.sisters++; specs.sisterScrews += 8; } else if (q.ft * 12 - (q.z1 - q.z0) > 6) specs.lumberCut++;
     }
@@ -61,7 +65,7 @@ export function computeSpecs(d) {
     if (p.type === 'open') specs.doorways++;
   }
   specs.plywood = specs.decks + Math.ceil(specs.halves / 2) + specs.wallSheets + specs.doors;
-  specs.screws = specs.decks * 24 + specs.wallSheets * 16 + specs.windows * 12;
+  specs.screws = (tea ? 0 : specs.decks * 24) + specs.wallSheets * 16 + specs.windows * 12;
   for (const p of d.props) if (!d.site || (!isSite(p) && cellAtPoint(d, p.x, p.z))) specs.props[p.type] = (specs.props[p.type] || 0) + 1;
   for (const s of d.strings) {
     const len = Math.hypot(s.a[0] - s.b[0], s.a[1] - s.b[1], s.a[2] - s.b[2]);
@@ -87,13 +91,18 @@ export function computeSpecs(d) {
 
 /** The same for one building: counted as if nothing else stood on the site. */
 export function buildingSpecs(d, cells) {
-  const mine = new Set(cells), of = (map, keep) => new Map([...map].filter(([k, v]) => keep(v, k))), b = boxOf(d, cells);
+  const one = soloDesign(d, cells), b = boxOf(d, cells);
+  return { ...computeSpecs(one), size: [b.x1 - b.x0, b.z1 - b.z0] };
+}
+/** The design as if only these bays stood on the site. */
+export function soloDesign(d, cells) {
+  const mine = new Set(cells), of = (map, keep) => new Map([...map].filter(([k, v]) => keep(v, k)));
   const indoors = (x, z) => mine.has(cellAtPoint(d, x, z)), one = Object.create(d);
   one.cells = of(d.cells, (c) => mine.has(c));
   one.panels = of(d.panels, (p) => d.faceCells(p.axis, p.a, p.b).some((c) => mine.has(c)));
   one.props = d.props.filter((p) => indoors(p.x, p.z));
   one.strings = d.strings.filter((s) => indoors((s.a[0] + s.b[0]) / 2, (s.a[2] + s.b[2]) / 2));
-  return { ...computeSpecs(one), size: [b.x1 - b.x0, b.z1 - b.z0] };
+  return one;
 }
 
 /** Outside size and rack spacing of every building that has more than one rack. */
@@ -136,6 +145,8 @@ export function specsMarkdown(d, extra = {}) {
   L.push(`| Twin-wall polycarbonate 4×8 | ${s.windows} | windows |`);
   L.push(`| Door hinges (pair) + handle | ${s.doors} | |`);
   L.push(`| Doorway openings | ${s.doorways} | beams auto-cleared |`);
+  if (s.structural) L.push(`| Structural screws with washers | ${s.structural} | through each upright into the 2×4 beside it, at the edges of every floor and ceiling section |`);
+  if (s.deckScrews) L.push(`| T25 wood screws | ${s.deckScrews} | 3 along each 2×4 under a sheet |`);
   L.push(`| Self-drilling screws #12 × 1-1/4" | ~${s.screws} | |`);
   L.push(`| String lights | ${Math.ceil(s.stringFt)} ft | ${s.bulbs} bulbs |`);
   if (s.cloths) L.push(`| Fabric | ${Math.ceil(s.clothSqFt)} sq ft | ${s.cloths} pieces, 25% extra for folds; keep it clear of heaters and flames |`);
@@ -166,6 +177,8 @@ export function specsCSV(d) {
   if (s.halves) rows.push(['Half sheets 4x4 3/4in (REQUIRED CUT)', s.halves, 'ea', 'one per 12ft x 4ft rack top - already included in the plywood sheet count']);
   rows.push(['Polycarbonate twin-wall 4x8', s.windows, 'sheet', 'windows']);
   rows.push(['Door hinge pair + handle', s.doors, 'set', '']);
+  if (s.structural) rows.push(['Structural screws with washers', s.structural, 'ea', 'upright into edge 2x4']);
+  if (s.deckScrews) rows.push(['T25 wood screws', s.deckScrews, 'ea', '3 per 2x4 under a sheet']);
   rows.push(['Self-drilling screws', s.screws, 'ea', 'estimate']);
   rows.push(['String lights', Math.ceil(s.stringFt), 'ft', `${s.bulbs} bulbs`]);
   if (s.cloths) rows.push(['Fabric', Math.ceil(s.clothSqFt), 'sq ft', `${s.cloths} pieces - 25% extra for folds`]);

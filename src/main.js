@@ -25,6 +25,7 @@ import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, a
 import { MenuScene } from './menu.js';
 import { audio } from './audio.js';
 import { Materials } from './bill.js';
+import { Stages } from './stages.js';
 import { pressCursors } from './cursor.js';
 import { warmUp } from './warmup.js';
 import { generate, GENERATOR_VERSION, ROOMS } from './generator.js';
@@ -100,7 +101,8 @@ class App {
     this.compass = new Compass(this);
     this.wheel = new Wheel(this);
     this.creator = new Creator(this);
-    this.materials = new Materials(this);
+    this.stages = new Stages(this);
+    this.bill = new Materials(this); // not `materials`: those are the surfaces everything is made with
     this.menu = new MenuScene(renderer);
     this.grid = this.makeGrid();
     this.walk = null;
@@ -749,7 +751,7 @@ class App {
   // ------------------------------------------------------------------ walk mode
   enterWalk() {
     if (this.walk || this.state !== 'build') return;
-    this.creator.close(true); this.wheel.close(true); this.ui.toggleSettings(false); this.materials.close(true);
+    this.creator.close(true); this.wheel.close(true); this.ui.toggleSettings(false); this.bill.close(true);
     this.selectTool('look', true); this.tools.selected = null;
     this.camFly = null;
     this.tools.cancel();
@@ -796,6 +798,7 @@ class App {
     window.addEventListener('keydown', (e) => {
       const k = e.key.toLowerCase();
       if (e.target.tagName === 'INPUT' && !['range', 'checkbox', 'color'].includes(e.target.type)) { if (k === 'escape') e.target.blur(); return; }
+      if (this.stages.isOpen) { this.stages.key(e); return; }
       this.keys.shift = e.shiftKey;
       if (this.walk) { this.walk.keys[k] = true; if (k === ' ' || k.startsWith('arrow')) e.preventDefault(); if (k === 'f' && !e.repeat) this.walk.use(); if (k === 'v' || k === 'escape') this.exitWalk(); return; }
       if (this.state !== 'build') return;
@@ -808,7 +811,7 @@ class App {
         if (k === 'c') this.tools.copyThing(); else this.tools.paste();
         return;
       }
-      if (k === 'escape' && this.materials.mode && !this.wheel.isOpen) { this.materials.close(); return; }
+      if (k === 'escape' && this.bill.mode && !this.wheel.isOpen) { this.bill.close(); return; }
       if (k === 'escape') {
         // one step back at a time; with nothing left to close, Esc opens the settings in the middle of the screen
         if (this.wheel.isOpen) this.wheel.close();
@@ -864,6 +867,7 @@ class App {
     const dt = this.state === 'build' ? Math.min(0.05, rawDt) : rawDt;
     this.t += dt;
     popUniforms.uNow.value = this.t;
+    if (this.stages && this.stages.isOpen) { this.stages.frame(rawDt); return; } // Mars waits behind the white
 
     if (this.state === 'title' || this.state === 'menu' || this.state === 'dive' || this.state === 'menu-return') {
       if (this.state === 'menu-return') this.state = 'menu';

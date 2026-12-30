@@ -209,7 +209,7 @@ export class ToolController {
       const h = this.app.controls.pickPoint(this.ray);
       for (const [x, z] of h ? [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8], [8, 8], [-8, -8], [8, -8], [-8, 8]] : []) cell = cell || cellAtPoint(this.d, h.x / IN + x, h.z / IN + z);
     }
-    if (cell) this.app.materials.show(cell, e.clientX, e.clientY);
+    if (cell) this.app.bill.show(cell, e.clientX, e.clientY);
     else if (p && isSite(p)) this.app.toast(`${kindName(p) || 'This'} has no count: only rack buildings do`);
   }
   pointerUp(e) {
