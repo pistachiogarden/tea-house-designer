@@ -4,6 +4,7 @@ import { computeSpecs } from './exporter.js';
 import { PLANS, ROOMS } from './generator.js';
 import { PATTERNS } from './cloth.js';
 import { icon } from './icons.js';
+import { inAnnex } from './dock.js';
 import { actionsFor, extendItems, buildingOf, placeWheel, nameOf, currentItem, COLORED, STYLES } from './actions.js';
 
 const $ = (s) => document.querySelector(s);
@@ -53,7 +54,7 @@ export class UI {
     bar.innerHTML = html;
     // a piece of a building also offers the two bigger choices, on their own above the bar
     const home = t && buildingOf(app, t), top = $('#bar-top');
-    top.innerHTML = home ? btn({ id: 'place', label: 'Place objects', icon: 'sofa', run: () => this.placeObjects() }) + btn({ id: 'design', label: 'Design building', icon: 'building', run: () => app.creator.open({ replace: home.cells, cell: home.cell }) }) + btn({ id: 'move', label: 'Move', icon: 'move', run: () => T.startMove(home.cells) }) + btn({ id: 'extend', label: 'Extend', icon: 'extend', run: () => this.extendMenu(t) }) : '';
+    top.innerHTML = home ? btn({ id: 'place', label: 'Place objects', icon: 'sofa', run: () => this.placeObjects() }) + btn({ id: 'design', label: 'Design building', icon: 'building', run: () => app.creator.open({ replace: home.cells, cell: home.cell }) }) + (inAnnex(app.design, home.cell) ? '' : btn({ id: 'move', label: 'Move', icon: 'move', run: () => T.startMove(home.cells) })) + btn({ id: 'extend', label: 'Extend', icon: 'extend', run: () => this.extendMenu(t) }) : '';
     top.classList.toggle('hidden', !home);
     top.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => this.act(b.dataset.a)));
     bar.classList.toggle('sel', tool !== 'look' || !!t);
@@ -88,8 +89,8 @@ export class UI {
       else {
         tip = 'Click to place';
         if (COLORED.has(type)) opts += color(s.fabric, (c) => { s.fabric = c; });
-        const k = { chair: 'chairStyle', couch: 'couchShape', rug: 'rugStyle', stairs: 'stairRise' }[type];
-        if (k) opts += pick('style', type === 'couch' ? 'Shape' : type === 'stairs' ? 'Rise' : 'Style', 'style', STYLES[type], s[k], (v) => { s[k] = v; });
+        const k = { chair: 'chairStyle', couch: 'couchShape', dining: 'diningSize', rug: 'rugStyle', stairs: 'stairRise' }[type];
+        if (k) opts += pick('style', type === 'couch' ? 'Shape' : type === 'stairs' ? 'Rise' : type === 'dining' ? 'Seats' : 'Style', 'style', STYLES[type], s[k], (v) => { s[k] = v; });
         if (sub === 'mat') tip = 'Click, or Shift + drag to lay several';
         else opts += btn({ id: 'rotate', label: 'Rotate', icon: 'rotate', key: 'R', run: () => { T.ghostRot += Math.PI / 4; this.snd('click'); } });
       }

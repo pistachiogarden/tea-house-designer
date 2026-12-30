@@ -5,6 +5,8 @@ export const cellKey = (i, j) => `${i},${j}`;
 export const faceKey = (axis, a, b) => `${axis}|${a}|${b}`;
 export const slotKey = (axis, a, b, col, tier) => `${axis}|${a}|${b}|${col}|${tier}`;
 
+/** Columns around this number are sheets lapped over a joint: they start at `col - LAP` inches, wherever the joint is (see dock.js). */
+export const LAP = 1000;
 const PANEL_TYPES = ['wall', 'window', 'door', 'open'];
 
 let _id = 1;
@@ -155,7 +157,11 @@ export class Design {
   faceSlots(axis, a, b) {
     const H = this.faceHeight(axis, a, b);
     if (!H) return [];
-    if (isTea(this)) return teaSlots(this, axis, a, b, H);
+    if (isTea(this)) {
+      const slots = teaSlots(this, axis, a, b, H), [n, q] = this.faceCells(axis, a, b);
+      if (!n !== !q) for (const p of this.panels.values()) if (p.col >= LAP - 200 && p.axis === axis && p.a === a && p.b === b && H - p.tier * SHEET_L >= SHEET_W) slots.push({ col: p.col, tier: p.tier, u: p.col - LAP, v: p.tier * SHEET_L, w: SHEET_W, h: Math.min(SHEET_L, H - p.tier * SHEET_L), layer: 4, orient: 'v', cover: true, lap: true });
+      return slots;
+    }
     const width = axis === 'z' ? this.span : this.depth;
     const cols = Math.max(1, Math.floor(width / SHEET_W + 1e-6));
     const used = cols * SHEET_W;
@@ -207,7 +213,7 @@ export class Design {
   doorConflicts(axis, a, b, tier, col = 0) {
     if (isTea(this) && axis === 'z') {
       const s = this.faceSlots(axis, a, b).find((q) => q.col === col && q.tier === tier);
-      if (s && s.cover) return { ok: false, reason: 'This sheet laps over the middle post, so it cannot be a doorway. Pick the sheet beside it.' };
+      if (s && s.cover) return { ok: false, reason: 'This sheet laps over a joint, so it cannot be a doorway. Pick the sheet beside it.' };
     }
     if (isTea(this) && axis === 'x' && tier === 0) {
       // the open gaps between racks have no bracing, so a whole 4 ft module there can be a doorway
@@ -279,7 +285,7 @@ export class Design {
   toData() {
     const r = (v) => Math.round(v * 100) / 100, fine = (v) => Math.round(v * 1e4) / 1e4;
     return {
-      v: 5,
+      v: 6,
       plan: this.plan || undefined,
       y: isTea(this) ? 1 : undefined,
       s: this.span,
@@ -334,6 +340,7 @@ export class Design {
     }
     if (!(d.v >= 5) && isTea(this)) this.layJoists();
     if (!(d.v >= 3)) this.prunePanels();
+    if (!(d.v >= 6) && Design.upgrade) Design.upgrade(this); // see buildings.js
     this.emit('load');
   }
   /** Older saves had the plywood straight on the beams: everything on it comes up with the 2x4s, and desks keep their height. */

@@ -316,11 +316,19 @@ export class StructureBuilder {
       if (p.axis === 'z') { cx = fo.x + s.u + s.w / 2; cz = fo.z + off; plane = 'z'; }
       else { cx = fo.x + off; cz = fo.z + s.u + s.w / 2; plane = 'x'; }
       const cy = s.v + s.h / 2 + 0.25;
+      // over a raised floor a doorway starts at the floor; what was sawn off closes the wall below it
+      const [n0, q0] = d.faceCells(p.axis, p.a, p.b), home = !n0 !== !q0 ? n0 || q0 : null, fl = home && (p.type === 'door' || p.type === 'open') && !p.tier && home.levels.find((l) => d.isFloor(home, l));
+      const lift = fl && d.surface(home, fl) > 16 ? d.surface(home, fl) + 0.4 : 0;
+      if (lift) {
+        const way = outOf(p.axis, n0, q0), col = PAINTS.find((q) => q.id === p.paint);
+        CUR_OUT = way && F.dir(...way);
+        this.sheet(A, ref, key, cx, (lift - 0.6) / 2 + 0.25, cz, plane, s.w, lift - 0.6, col && col.color ? col.color : null, this.birth('skirt:' + key + ':' + p.side, [cx, s.v, cz], 3, (plane === 'z' ? 0 : Math.PI / 2) + F.a, p.side));
+      }
       if (p.type === 'open') continue;
       const way = outOf(p.axis, ...d.faceCells(p.axis, p.a, p.b)), out = way && F.dir(...way);
       if (p.type === 'wall') this.sheets.set(key, { cx, cy, cz, plane, w: s.w, h: s.h, out, f: F });
       if (p.type === 'door') {
-        liveDoors.add(key); this.ensureDoor(p, key, cx, cy, cz, plane, s);
+        liveDoors.add(key); this.ensureDoor(p, key, cx, cy + lift / 2, cz, plane, { ...s, h: s.h - lift }, lift > 0);
         this.doors.find((q) => q.key === key).pivot.traverse((o) => o.isMesh && markOut(o.geometry, out));
         continue;
       }
@@ -469,9 +477,10 @@ export class StructureBuilder {
     faceAcc.end(); edge.acc.end();
   }
 
-  ensureDoor(p, key, cx, cy, cz, plane, s) {
+  /** A door swings out over the ground, but `inward` over a raised floor, clear of the steps. */
+  ensureDoor(p, key, cx, cy, cz, plane, s, inward = false) {
     let dr = this.doors.find((q) => q.key === key);
-    const F = CUR_F, sig = `${cx}|${cy}|${cz}|${p.side}|${p.paint}|${F.a}`;
+    const F = CUR_F, sig = `${cx}|${cy}|${cz}|${p.side}|${p.paint}|${F.a}|${inward}`;
     if (dr && dr.sig === sig) return;
     if (dr) { this.group.remove(dr.pivot); this.doors = this.doors.filter((q) => q !== dr); }
     CUR_F = STRAIGHT; // a door is made at its hinge and stands turned as a whole
@@ -480,10 +489,19 @@ export class StructureBuilder {
     const paint = PAINTS.find((q) => q.id === p.paint);
     const pop = [0, -s.h / 2, 0, -100];
     this.sheet(A, ref, key, s.w / 2, 0, 0, 'z', s.w - 0.5, s.h - 1, paint && paint.color ? paint.color : null, pop);
+    // rails of lumber on both faces, so it reads as a door between plywood walls
+    const lumber = all6({ acc: A.plyEdge, uv: uvWorld((q) => (q.x + q.z) / 24, (q) => q.y / 24) }), up = all6({ acc: A.plyEdge, uv: uvWorld((q) => q.y / 24, (q) => (q.x + q.z) / 24) }), T = PLY_T / 2, hw = s.w - 0.5, top = s.h / 2 - 0.5, W = 3.5;
+    A.plyEdge.begin(ref);
+    for (const f of [-1, 1]) {
+      const z0 = f > 0 ? T : -T - 0.6, z1 = z0 + 0.6;
+      for (const x of [0.25, hw + 0.25 - W]) aabb(x, -top, z0, x + W, top, z1, up, WHITE, pop);
+      for (const y of [-top, -W / 2 - 6, top - W]) aabb(0.25 + W, y, z0, hw + 0.25 - W, y + W, z1, lumber, WHITE, pop);
+    }
+    A.plyEdge.end();
     // handle + hinges
     A.zinc.begin(ref);
-    aabb(s.w - 5, -2, PLY_T / 2, s.w - 4, 2, PLY_T / 2 + 1.6, all6({ acc: A.zinc }), WHITE, pop);
-    aabb(s.w - 5, -2, -PLY_T / 2 - 1.6, s.w - 4, 2, -PLY_T / 2, all6({ acc: A.zinc }), WHITE, pop);
+    aabb(s.w - 3, -3, T + 0.6, s.w - 1.8, 3, T + 2.4, all6({ acc: A.zinc }), WHITE, pop);
+    aabb(s.w - 3, -3, -T - 2.4, s.w - 1.8, 3, -T - 0.6, all6({ acc: A.zinc }), WHITE, pop);
     for (const hy of [-s.h / 2 + 10, s.h / 2 - 10]) aabb(-0.3, hy - 2, -0.6, 1.2, hy + 2, 0.6, all6({ acc: A.zinc }), WHITE, pop);
     A.zinc.end();
     const pivot = new THREE.Group();
@@ -503,7 +521,7 @@ export class StructureBuilder {
     pivot.userData.turn = F.a;
     pivot.userData.baseRot = pivot.rotation.y;
     const prevAngle = dr ? dr.angle : 0;
-    dr = { key, sig, pivot, angle: prevAngle, target: prevAngle, side: p.side, born: this.now() };
+    dr = { key, sig, pivot, angle: prevAngle, target: dr ? dr.target : 0, side: inward ? -p.side : p.side, born: this.now() };
     this.doors.push(dr);
     this.group.add(pivot);
   }

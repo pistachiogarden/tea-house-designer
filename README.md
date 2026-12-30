@@ -14,7 +14,7 @@ A cozy 3D designer for buildings made from teardrop pallet racks and uncut 4×8 
 - Stand a frame right against the Mesa: near its walls it snaps flush, its floor can be raised level with the door, and canvas closes the gap to the roof.
 - Redesign a building, or just one of its rooms.
 - Park the Mesa, a 33′ 6″ travel trailer built from its real floorplan, beside your buildings: take its roof off, walk in, sit down.
-- Or choose Build on Mars and add to the camp as it stands: Chiba with its hang room and hall of screens, the Mesa, the Eagle, the trailers, the pods, the Thunderdome, the Doom Department of Makers, 24 × 24 frames for the Dojo, Colab Communal and Steeping Space, and the 12 × 24 Clubhouse at the Mesa's kitchen door. Furnish Chiba's floors, or put your own building beside it.
+- Or choose Build on Mars and add to the camp as it stands: Chiba with its hang room and hall of screens, the Mesa, the Eagle, the trailers, the pods, the Thunderdome, the Doom Department of Makers, 24 × 24 frames for the Dojo, Colab Communal and Steeping Space, and the Dining Car, 12 × 24, always joined to the Mesa's kitchen door. Make it 24 × 24 and it is the Clubhouse. Furnish Chiba's floors, or put your own building beside it.
 - Copy furniture, lights and pods with Ctrl+C and Ctrl+V.
 - Build Empty starts on open ground instead. Seeds and saves work for both.
 - Walk around inside in first person, sit on the couches and open the doors.

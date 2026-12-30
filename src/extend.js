@@ -1,10 +1,11 @@
 import { ftIn, SHEET_L } from './config.js';
-import { Design, slotKey } from './design.js';
+import { Design, slotKey, LAP } from './design.js';
 import { DEPTHS_FT } from './teaGenerator.js';
 import { isTea, isRack, lineX, rowRange, bandOf, teaDeckSheets, inSheets, BAND, frameOf, pitchOf } from './layout.js';
 import { isSite } from './site.js';
 import { boxOf, buildingAt, fireOk, trailerOnBay, bayTaken, within, clearFor, lineUp, sizeRect } from './buildings.js';
 import { bare, standBuilding } from './resize.js';
+import { inAnnex, isStep, fitSteps, settleAnnex } from './dock.js';
 
 /**
  * Growing a building a section at a time. Along the beams a section is one 12 ft bay. Across them it is an open gap and the
@@ -102,6 +103,8 @@ export function extendBuilding(d, { side, cells }) {
   if (cells.some(([i, j]) => trailerOnBay(d, i, j))) return 'something is parked in the way';
   if (cells.some(([i, j]) => bayTaken(d, i, j))) return 'another building is in the way';
   const [dx, dz] = SIDES[side], from = d.getCell(cells[0][0] - dx, cells[0][1] - dz) || d.getCell(cells[0][0] - dx, cells[0][1] + 1 - dz), own = buildingAt(d, from.i, from.j), r = rectOf(d, { cells });
+  const ends = boxOf(d, own), steps = d.props.filter((p) => isStep(p) && within(ends, p.x, p.z, 40) && !within(ends, p.x, p.z));
+  d.props = d.props.filter((p) => !steps.includes(p)); // they go back to the doors at the end
   const painted = d.deckPaint.size ? teaDeckSheets(d).filter((s) => d.deckPaint.has(s.key)) : [];
   const outside = [...d.panels.values()].filter((p) => { const [n, q] = d.faceCells(p.axis, p.a, p.b); return !n !== !q; });
 
@@ -117,6 +120,7 @@ export function extendBuilding(d, { side, cells }) {
   for (const p of inside) {
     const key = slotKey(p.axis, p.a, p.b, p.col, p.tier);
     d.panels.delete(key);
+    if (p.col >= LAP - 200) continue; // a sheet over a joint that is gone
     const step = p.axis === 'x' ? dx || p.side : dz || p.side;
     let { a, b } = p;
     while (d.faceCells(p.axis, a, b).every(Boolean)) { if (p.axis === 'x') a += step; else b += step; }
@@ -150,6 +154,7 @@ export function extendBuilding(d, { side, cells }) {
   if (near()) return 'a fire pit is too close';
   const ground = { ...r, f: F };
   if (d.props.some((p) => p.y < 1 && !isSite(p) && within(ground, p.x, p.z))) return 'something stands on the ground there';
+  if (inAnnex(d, from)) settleAnnex(d); else if (steps.length) fitSteps(d, buildingAt(d, from.i, from.j));
   return null;
 }
 

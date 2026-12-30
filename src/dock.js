@@ -1,6 +1,7 @@
-import { PLY_T, JOIST, POST, levelTop } from './config.js';
+import { PLY_T, JOIST, POST, SHEET_L, SHEET_W, levelTop } from './config.js';
+import { slotKey, newId, LAP } from './design.js';
 import { KINDS, isSite } from './site.js';
-import { bandOf, cellAtPoint, frameOf, lineX, pitchOf, rowRange, turnedBy } from './layout.js';
+import { bandOf, cellAtPoint, faceOrigin, frameOf, lineX, pitchOf, plotAt, rowRange, turnedBy } from './layout.js';
 
 /**
  * Racks against the Mesa. The trailer is not one big block: its slides stand out, and the corner behind the kitchen slide is
@@ -65,11 +66,12 @@ export function dockState(d, p) {
       }
     }
   }
-  // where two canvases meet in a corner, a third one between them
-  const corners = [];
+  // where two canvases meet in a corner, a third one between them; an open end gets a cheek down to the trailer's roof
+  const corners = [], met = new Set();
   for (const f of flaps) for (const g of flaps) if (f.along === 'z' && g.along === 'x') for (const z of [f.a, f.b]) for (const x of [g.a, g.b]) {
-    if (Math.abs(z - g.from) < 5 && Math.abs(x - f.from) < 5) corners.push([[f.from, f.y0, g.from], [f.to, f.y1, z], [x, g.y1, g.to]]);
+    if (Math.abs(z - g.from) < 5 && Math.abs(x - f.from) < 5) { corners.push([[f.from, f.y0, g.from], [f.to, f.y1, z], [x, g.y1, g.to]]); met.add(`${flaps.indexOf(f)}|${z}`).add(`${flaps.indexOf(g)}|${x}`); }
   }
+  flaps.forEach((f, k) => { for (const e of [f.a, f.b]) if (!met.has(`${k}|${e}`)) { const at = (u, y) => (f.along === 'z' ? [u, y, e] : [e, y, u]); corners.push([at(f.from, f.y0), at(f.from, f.y1), at(f.to, f.y1)]); } });
   return { steps, awning, flaps, corners };
 }
 
@@ -135,10 +137,110 @@ export function raiseFloor(d, cells, hole, inside) {
   for (const p of inside.props) if (p.y >= old - 1.5 && p.y < lid) p.y += by * 2;
   d.prunePanels();
   if (hole > 0) for (const p of d.panels.values()) {
-    // a door sheet stands on the ground and would swing through a raised floor: leave the way open, or close it if a shelf crosses
+    // a doorway goes up with the floor. Close it if a shelf crosses
     if ((p.type !== 'door' && p.type !== 'open') || !d.faceCells(p.axis, p.a, p.b).some((c) => c && cells.includes(c))) continue;
-    const q = d.doorConflicts(p.axis, p.a, p.b, p.tier, p.col), type = q.ok && !q.remove.length ? 'open' : 'wall';
+    const q = d.doorConflicts(p.axis, p.a, p.b, p.tier, p.col), type = q.ok && !q.remove.length ? p.type : 'wall';
     if (p.type !== type) { p.type = type; inside.doors = (inside.doors || 0) + 1; }
   }
   return null;
+}
+
+// ------------------------------------------------------------------ the room at the Mesa's kitchen door
+/** Its name goes by its width: 12 ft is the Dining Car, wider is the Clubhouse. */
+export const ANNEX = ['Dining Car', 'Clubhouse'];
+export const inAnnex = (d, cell) => ANNEX.includes(plotAt(d, bandOf(cell.i)).name);
+/** Every bay of it, or an empty list when it is gone or there is no Mesa. */
+export function annexCells(d) {
+  const k = [...(d.plots || [])].find(([, P]) => ANNEX.includes(P.name));
+  return k && d.props.some((p) => p.type === 'trailer') ? [...d.cells.values()].filter((c) => bandOf(c.i) === k[0]) : [];
+}
+/** The Mesa stays where it is while a room is joined to it. */
+export const isHeld = (d, p) => p.type === 'trailer' && annexCells(d).length > 0;
+/** Where its corner beside the kitchen slide belongs, in the trailer's own space. It grows from there: wider past the bumper, longer away from the trailer. */
+const HOME_X = SIDE + 1.1, HOME_Z = 113.7;
+export const annexHome = (p) => world(p, HOME_X, HOME_Z);
+/** That corner of a building: the low end of its beams, at the front. */
+const nearCorner = (d, cells) => frameOf(d, cells[0].i).out(lineX(d, Math.min(...cells.map((c) => c.i))) - POST / 2, rowRange(d, Math.max(...cells.map((c) => c.j)))[1]);
+export function docked(d, p, cells) {
+  const [x, z] = nearCorner(d, cells), [hx, hz] = annexHome(p), a = frameOf(d, cells[0].i).a - (p.rot || 0) + Math.PI / 2;
+  return Math.hypot(x - hx, z - hz) < 3 && Math.abs(Math.sin(a / 2)) < 0.01;
+}
+export { nearCorner };
+
+/** The ways in from outside through a building's walls: { p, up: height of the floor there, at: a point so far out, rot: the way out }. */
+export function entrances(d, cells) {
+  const mine = new Set(cells), out = [];
+  for (const p of d.panels.values()) {
+    if ((p.type !== 'door' && p.type !== 'open') || p.tier) continue;
+    const [n, q] = d.faceCells(p.axis, p.a, p.b), c = n || q;
+    if (!n === !q || !mine.has(c)) continue;
+    const s = d.faceSlots(p.axis, p.a, p.b).find((k) => k.col === p.col && !k.tier);
+    if (!s) continue;
+    const f = frameOf(d, c.i), side = n ? 1 : -1, o = faceOrigin(d, p.axis, p.a, p.b, side), u = s.u + s.w / 2, z = p.axis === 'z', fl = c.levels.find((l) => d.isFloor(c, l));
+    const at = (far) => (z ? f.out(o.x + u, o.z + side * far) : f.out(o.x + side * far, o.z + u));
+    const [ox, oz] = at(12);
+    if (d.props.some((t) => t.type === 'trailer' && trailerParts(t).some((r) => { const [x, y] = r.f ? r.f.back(ox, oz) : [ox, oz]; return x > r.x0 && x < r.x1 && y > r.z0 && y < r.z1; }))) continue; // it leads into the trailer
+    out.push({ p, up: fl ? d.surface(c, fl) : 0, at, rot: f.a + (z ? (side > 0 ? 0 : Math.PI) : side * Math.PI / 2) });
+  }
+  return out;
+}
+/** Short steps that stand on the ground, as they do at a door. */
+export const isStep = (p) => p.type === 'stairs' && p.y < 1 && p.variant > 0 && p.variant <= 40;
+/** Stand steps at every outside door of a raised floor. With `tidy` they go away again once the floor is down. */
+export function fitSteps(d, cells, tidy = false) {
+  for (const e of entrances(d, cells)) {
+    const [mx, mz] = e.at(24), old = d.props.filter((p) => isStep(p) && Math.hypot(p.x - mx, p.z - mz) < 32);
+    if (e.up < 16) { if (tidy) d.props = d.props.filter((p) => !old.includes(p)); continue; }
+    const rise = Math.floor(e.up), [x, z] = e.at(Math.round(rise / 7.5) * 5 + 4);
+    if (old.length) Object.assign(old[0], { x, z, rot: e.rot, variant: rise });
+    else d.props.push({ id: newId(), type: 'stairs', x, y: 0, z, rot: e.rot, color: null, variant: rise });
+  }
+}
+
+/** It always has a wooden door to the outside. Returns true when one had to be put back, in the far end if there is room. */
+export function keepDoor(d, cells = annexCells(d)) {
+  if (!cells.length || entrances(d, cells).some((e) => e.p.type === 'door')) return false;
+  const back = Math.min(...cells.map((c) => c.j)), is = [...new Set(cells.filter((c) => c.j === back).map((c) => c.i))].sort((a, b) => a - b);
+  for (const [axis, a, b] of is.map((i) => ['z', i, back])) for (const col of [1, 0, 2]) {
+    const s = d.faceSlots(axis, a, b).find((q) => q.col === col && !q.tier), ok = s && !s.cover && d.doorConflicts(axis, a, b, 0, col);
+    if (!ok || !ok.ok || ok.remove.length) continue;
+    const was = d.getPanel(axis, a, b, col, 0);
+    d.setPanel(axis, a, b, col, 0, { type: 'door', side: d.defaultSide(axis, a, b), paint: (was && was.type === 'wall' && was.paint) || 'natural' });
+    return true;
+  }
+  return false;
+}
+/**
+ * Close the side that faces the Mesa. Behind the trailer it stays open, its own wall is the wall there. From the outer corner
+ * whole sheets are hung toward it, and one more laps over what is left, right up to the trailer's back corner.
+ */
+function sealFront(d, M, cells) {
+  const b = Math.max(...cells.map((c) => c.j)) + 1, is = [...new Set(cells.filter((c) => c.j === b - 1).map((c) => c.i))], x1 = lineX(d, Math.max(...is) + 1) + POST / 2;
+  const edge = lineX(d, Math.min(...is)) - POST / 2 + REAR - HOME_Z; // the trailer's back corner, along the beams
+  for (const p of [...d.panels.values()]) if (p.axis === 'z' && p.b === b && p.col >= LAP - 200 && is.includes(p.a)) d.panels.delete(slotKey('z', p.a, b, p.col, p.tier));
+  const all = is.flatMap((a) => d.faceSlots('z', a, b).map((s) => ({ a, s, x0: faceOrigin(d, 'z', a, b).x + s.u }))), H = Math.max(...is.map((a) => d.faceHeight('z', a, b)));
+  for (let tier = 0; tier * SHEET_L < H - SHEET_W + 1; tier++) {
+    const row = all.filter((q) => q.s.tier === tier), use = new Set();
+    let at = x1;
+    while (at - edge > SHEET_W - 2) {
+      const q = row.filter((k) => k.x0 > edge - 1 && k.x0 < at - 1 && k.x0 + k.s.w > at - 1).sort((p, k) => p.x0 - k.x0)[0];
+      if (!q) break;
+      use.add(q); at = q.x0;
+    }
+    for (const q of row) {
+      const was = d.getPanel('z', q.a, b, q.s.col, tier), key = slotKey('z', q.a, b, q.s.col, tier);
+      if (!use.has(q)) d.panels.delete(key);
+      else if (!was || (was.type !== 'wall' && was.type !== 'window')) d.setPanel('z', q.a, b, q.s.col, tier, { type: 'wall', side: d.defaultSide('z', q.a, b) });
+    }
+    if (at - edge > 0.5) { const a = Math.min(...is), u = Math.ceil(edge + 0.2 - faceOrigin(d, 'z', a, b).x); d.setPanel('z', a, b, LAP + u, tier, { type: 'wall', side: d.defaultSide('z', a, b) }); }
+  }
+}
+/** Bring everything around the room at the Mesa in order: its closed back, its door, and steps where the floor asks for them. */
+export function settleAnnex(d) {
+  const cells = annexCells(d), M = d.props.find((p) => p.type === 'trailer');
+  if (!cells.length) return false;
+  if (docked(d, M, cells)) sealFront(d, M, cells);
+  const added = keepDoor(d, cells);
+  fitSteps(d, cells, true);
+  return added;
 }

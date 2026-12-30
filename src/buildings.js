@@ -4,7 +4,7 @@ import { TRAILER_W, TRAILER_D } from './config.js';
 import { DEPTHS_FT } from './teaGenerator.js';
 import { isTea, pitchOf, lineX, lineZ, rowRange, gapOf, buildTeaHouse, BAND, bandOf, plotAt, frameOf, turned, turnedBy, TURN } from './layout.js';
 import { standBuilding, moveKey } from './resize.js';
-import { trailerParts, dockShift, raiseFloor, DOOR_HOLE } from './dock.js';
+import { trailerParts, raiseFloor, DOOR_HOLE, ANNEX, annexCells, annexHome, nearCorner, docked, settleAnnex, isStep } from './dock.js';
 import { KINDS, isSite, kindName, MIDDLE, HOUSES, PLOT } from './site.js';
 
 /**
@@ -187,7 +187,7 @@ export function contentsOf(d, cells) {
   const indoors = (x, z) => within(b, x, z, 6);
   const yard = (p) => { const [x, z] = b.f.back(p.x, p.z); return p.y < 1 && Math.abs(x - cx) < 125 && z > b.z1 && z < b.z1 + 260 && !other(p.x, p.z); };
   const loose = d.props.filter((p) => !isSite(p)), fire = loose.some((p) => p.type === 'firepit' && yard(p));
-  return { indoors, props: loose.filter((p) => indoors(p.x, p.z) || (fire && yard(p))), strings: d.strings.filter((s) => indoors((s.a[0] + s.b[0]) / 2, (s.a[2] + s.b[2]) / 2)) };
+  return { indoors, props: loose.filter((p) => indoors(p.x, p.z) || (fire && yard(p)) || (isStep(p) && within(b, p.x, p.z, 40) && !other(p.x, p.z))), strings: d.strings.filter((s) => indoors((s.a[0] + s.b[0]) / 2, (s.a[2] + s.b[2]) / 2)) };
 }
 /** Take a building away with everything in it and around its fire. */
 export function removeBuilding(d, cells) { freePlot(d, cells); }
@@ -268,7 +268,7 @@ export function addBuilding(d, seed, plan, spot) {
   return { name, cells };
 }
 /** The name a building carries, like the Dojo's, or ''. */
-export const labelOf = (d, cells) => plotAt(d, bandOf(cells[0].i)).name || '';
+export const labelOf = (d, cells) => { const { name } = plotAt(d, bandOf(cells[0].i)); return ANNEX.includes(name) ? ANNEX[new Set(cells.map((c) => c.i)).size > 1 ? 1 : 0] : name || ''; };
 export function setLabel(d, cells, name) { if (name && d.plots.has(bandOf(cells[0].i))) d.plots.get(bandOf(cells[0].i)).name = name; }
 /** Every named building once: its name and the area it covers. Of the parts on one grid the biggest counts. */
 export function namedBuildings(d) {
@@ -285,28 +285,28 @@ export function standHouses(d) {
     moveBuilding(d, cells, 0, 0, -deg / 15);
     setLabel(d, cells, name);
   }
-  standClubhouse(d);
+  standDiningCar(d);
 }
-/** The Clubhouse: 12 × 24 in the corner at the Mesa's kitchen door, its open end to the trailer and its floor level with the door. */
-function standClubhouse(d) {
-  const M = trailers(d)[0];
-  if (!M) return;
-  const t = new Design(), [x, z] = turnedBy(M.x, M.z, M.rot).out(M.x + 208, M.z + 194), r = sizeRect(0, 0, 1, 24);
+/** The Dining Car: 12 × 24 in the corner at the Mesa's kitchen door, its floor level with the door and a door of its own at the far end. */
+function standDiningCar(d) {
+  if (!trailers(d)[0]) return;
+  const t = new Design();
   buildTeaHouse(t, 1);
-  const cells = standBuilding(d, t, sizeRect(x - r.x1 / 2, z - r.z1 / 2, 1, 24));
-  moveBuilding(d, cells, 0, 0, M.rot / TURN - 6);
-  const by = dockShift(d, boxOf(d, cells));
-  if (by) moveBuilding(d, cells, ...by);
+  const cells = standBuilding(d, t, sizeRect(9000, 9000, 1, 24));
+  setLabel(d, cells, ANNEX[0]);
+  joinMesa(d);
   raiseFloor(d, cells, DOOR_HOLE, contentsOf(d, cells));
-  // no sheets in front of the kitchen door
-  const front = Math.max(...cells.map((c) => c.j)) + 1;
-  for (const tier of [0, 1]) d.panels.delete(slotKey('z', cells[0].i, front, 0, tier));
-  // the way in from the yard: the middle sheet at the far end is left out, with steps up to the floor
-  const { i, j } = cells.reduce((a, c) => (c.j < a.j ? c : a)), b = boxOf(d, cells), [sx, sz] = b.f.out((b.x0 + b.x1) / 2, b.z0 - 24);
-  d.panels.delete(slotKey('z', i, j, 1, 0));
-  d.props.push({ id: newId(), type: 'stairs', x: sx, y: 0, z: sz, rot: b.f.a + Math.PI, color: null, variant: 28 });
-  setLabel(d, cells, 'Clubhouse');
+  settleAnnex(d);
 }
+/** Stand the room at the Mesa where it belongs, unless something is in the way. */
+function joinMesa(d) {
+  const M = trailers(d)[0], cells = annexCells(d);
+  if (!cells.length || docked(d, M, cells)) return;
+  const n = (((M.rot / TURN - 6 - (plotAt(d, bandOf(cells[0].i)).rot || 0)) % 24) + 24) % 24, f = turned(...Object.values(middleOf(boxOf(d, cells))), n), [x, z] = f.out(...nearCorner(d, cells)), [hx, hz] = annexHome(M);
+  if (!clearFor(d, movedRect(d, cells, hx - x, hz - z, n), new Set(cells), new Set(contentsOf(d, cells).props), { dock: true })) moveBuilding(d, cells, hx - x, hz - z, n);
+}
+/** Older saves had the Clubhouse with an open back and no doors. */
+Design.upgrade = (d) => { if (annexCells(d).length) { joinMesa(d); settleAnnex(d); } };
 /** Grow a furnished building from a seed on open ground in the camp. Returns its name, or null when there is no room. */
 export function growAtCamp(d, seed, plan) {
   const t = new Design();

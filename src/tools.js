@@ -7,9 +7,9 @@ import { PATTERNS } from './cloth.js';
 import { actionsFor, buildingOf, levelOf, surfaceWheel } from './actions.js';
 import { extendBuilding, rectOf, groundPlan, standFrame } from './extend.js';
 import { KINDS, isSite, isFixed, kindName } from './site.js';
-import { dockShift, dockTurn, dockState, trailerParts, raiseFloor } from './dock.js';
-import { roomAt, buildingAt, boxOf, fireOk, trailerOk, trailerSpot, trailerOnBay, bayTaken, trailers, parked, trailerRect, listBuildings, contentsOf, clearFor, lineUp, moveBuilding, movedRect, middleOf, carrier, shortest, within, cornersOf } from './buildings.js';
-import { buildProp, buildString, PROP_TYPES, MAT_SIZE, MAT_T, COUCH_SHAPES } from './furniture.js';
+import { dockShift, dockTurn, dockState, trailerParts, raiseFloor, inAnnex, isHeld, settleAnnex, fitSteps } from './dock.js';
+import { roomAt, buildingAt, boxOf, fireOk, trailerOk, trailerSpot, trailerOnBay, bayTaken, trailers, parked, trailerRect, listBuildings, contentsOf, clearFor, lineUp, moveBuilding, movedRect, middleOf, carrier, shortest, within, cornersOf, labelOf } from './buildings.js';
+import { buildProp, buildString, PROP_TYPES, sizeOf, MAT_SIZE, MAT_T, COUCH_SHAPES } from './furniture.js';
 
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const COL = { add: '#8fe3a8', remove: '#ff7a6b', edit: '#7fc3ff', warn: '#ffc06b', wall: '#f5d9a8', window: '#9fd8ff', door: '#ffb27a', open: '#ffe08a' };
@@ -134,7 +134,7 @@ export class ToolController {
       let o = h.object;
       if (!o.visible || (o.geometry.attributes.aOut && seenThrough(h, this.app.camera))) continue; // a roof that is off, a wall you look through
       while (o && !o.userData.propId) o = o.parent;
-      if (o) return { id: o.userData.propId, dist: h.distance, point: h.point.clone().divideScalar(IN), up: h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld).y : 0 };
+      if (o) return { id: o.userData.propId, dist: h.distance, door: h.object.userData.trailerDoor, point: h.point.clone().divideScalar(IN), up: h.face ? h.face.normal.clone().transformDirection(h.object.matrixWorld).y : 0 };
     }
     // small pieces are mostly gaps between legs: anywhere inside their outline counts
     let best = null;
@@ -231,7 +231,7 @@ export class ToolController {
       const glass = s && s.ref.kind === 'panel' && (this.d.panels.get(s.ref.key) || {}).type === 'window';
       if (pp && (!s || glass || pp.dist <= s.dist)) {
         const q = this.d.props.find((r) => r.id === pp.id); // string lights stay put
-        if (q && isSite(q) && (isFixed(q) || !(this.selected && this.selected.id === q.id))) return null; // it fills the view: click it first, then drag
+        if (q && isSite(q) && (isFixed(q) || isHeld(this.d, q) || !(this.selected && this.selected.id === q.id))) return null; // it fills the view: click it first, then drag
         return q ? { kind: 'prop', id: pp.id, point: pp.point } : null;
       }
       if (!s) return null;
@@ -515,6 +515,7 @@ export class ToolController {
   /** Pick a building up. It glides over until its middle is under the mouse, and follows; a click sets it down. */
   startMove(cells, now = false) {
     const app = this.app, d = this.d;
+    if (inAnnex(d, cells[0])) { app.toast(`The ${labelOf(d, cells)} stays joined to the Mesa. Click its floor and pick Size, or extend it`); return; }
     app.selectTool('move', true);
     const mine = new Set(cells), has = (i, j) => mine.has(d.getCell(i, j)), face = (key) => { const [axis, a, b] = key.split('|'); return d.faceCells(axis, +a, +b).some((c) => c && mine.has(c)); };
     const things = contentsOf(d, cells), ids = new Set([...things.props, ...things.strings].map((p) => p.id)), parts = [];
@@ -611,10 +612,11 @@ export class ToolController {
     d.checkpoint();
     const inside = contentsOf(d, cells), why = raiseFloor(d, cells, hole, inside);
     if (why) { d.load(d.undoStack.pop(), true); this.selected = null; app.edited('beam', { noCheckpoint: true, noPop: true }); app.toast(`Can’t set the floor there: ${why}`); app.audio.play('error', { volume: 0.4 }); return; }
+    if (inAnnex(d, cell)) settleAnnex(d); else fitSteps(d, cells, true);
     this.selected = null;
     app.edited('beam', { noCheckpoint: true, noPop: true });
     app.audio.play('wood', { volume: 0.6, rate: 0.8 });
-    if (inside.doors) app.toast('Doors that would hit the raised floor were changed to open doorways or walls');
+    if (inside.doors) app.toast('Doorways crossed by a shelf were closed');
     app.ui.renderBar();
   }
   frame_move(o) {
@@ -874,9 +876,13 @@ export class ToolController {
     if (!t) { const was = this.app.focused; this.app.releaseFocus(); if (was) return; } // the first click away from a close-up only zooms back out
     const g = !t && this.ground(), spot = again && (t ? this.spot : g && Math.hypot(g.x, g.z) < (this.d.site ? 4200 : 3000) ? { kind: 'ground', x: g.x, y: 0, z: g.z } : null);
     if (!t && !spot) return;
-    if (spot) { this.app.ui.renderBar(); const home = buildingOf(this.app, t), hub = home && { id: 'move', label: 'Move', icon: 'move', run: () => this.startMove(home.cells, true) }; this.app.wheel.open(this.mouse.x, this.mouse.y, { ...surfaceWheel(this.app, spot), hub }, true); return; }
+    if (spot) { this.app.ui.renderBar(); const home = buildingOf(this.app, t), hub = home && !inAnnex(this.d, home.cell) && { id: 'move', label: 'Move', icon: 'move', run: () => this.startMove(home.cells, true) }; this.app.wheel.open(this.mouse.x, this.mouse.y, { ...surfaceWheel(this.app, spot), hub }, true); return; }
     const s = this.pickStructure();
-    if (t && t.type === 'prop') return;
+    if (t && t.type === 'prop') { // the Mesa's own doors work here too
+      const pp = this.pickProp(), door = pp && pp.id === t.id && pp.door;
+      if (door) { door.open = !door.open; this.app.audio.play(door.open ? 'doorOpen' : 'doorClose', { volume: 0.7 }); }
+      return;
+    }
     if (t && t.type === 'cloth') return;
     if (s && s.ref.kind === 'door') {
       const r = this.app.builder.toggleDoor(s.ref.key);
@@ -948,9 +954,9 @@ export class ToolController {
     }
     const type = id === 'pump' ? 'jug' : id, cam = own(this.app.camera.position.x / IN, this.app.camera.position.z / IN), quarter = Math.PI / 2;
     const rot = spot.rot !== undefined ? spot.rot : Math.round(Math.atan2(cam.x - spot.x, cam.z - spot.z) / quarter) * quarter;
-    const variant = type === 'jug' ? (id === 'pump' ? 1 : 0) : { stairs: S.stairRise, chair: S.chairStyle, couch: S.couchShape, rug: S.rugStyle }[type] || 0;
-    const size = (t, r) => { const k = PROP_TYPES[t], turned = Math.abs(Math.sin(r)) > 0.7; return [(turned ? k.d : k.w) / 2, (turned ? k.w : k.d) / 2]; };
-    const [hx, hz] = size(type, rot);
+    const variant = type === 'jug' ? (id === 'pump' ? 1 : 0) : { stairs: S.stairRise, chair: S.chairStyle, couch: S.couchShape, dining: S.diningSize, rug: S.rugStyle }[type] || 0;
+    const size = (t, r, v) => { const k = sizeOf(t, v), turned = Math.abs(Math.sin(r)) > 0.7; return [(turned ? k.d : k.w) / 2, (turned ? k.w : k.d) / 2]; };
+    const [hx, hz] = size(type, rot, like ? like.variant : variant);
     const cells = spot.kind === 'ground' || spot.kind === 'stage' ? null : spot.kind === 'shelf' ? [cell] : (spot.kind === 'floor' && isTea(d) && roomAt(d, cell.i, cell.j)) || buildingAt(d, cell.i, cell.j), b = cells ? boxOf(d, cells) : { x0: -1e5, x1: 1e5, z0: -1e5, z1: 1e5 }, pad = 4;
     const hold = (v, lo, hi) => (lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, v)));
     const snap = S.snap || 0.5, { x0, z0 } = home0;
@@ -958,7 +964,7 @@ export class ToolController {
       ? { x: x0 + (Math.floor((x - x0) / MAT_SIZE) + 0.5) * MAT_SIZE, z: z0 + (Math.floor((z - z0) / MAT_SIZE) + 0.5) * MAT_SIZE }
       : { x: hold(x0 + Math.round((x - x0) / snap) * snap, b.x0 + pad + hx, b.x1 - pad - hx), z: hold(z0 + Math.round((z - z0) / snap) * snap, b.z0 + pad + hz, b.z1 - pad - hz) };
     const flat = (t) => t === 'rug' || t === 'mat';
-    const free = (p) => flat(type) || !d.props.some((q) => { if (flat(q.type) || !PROP_TYPES[q.type] || Math.abs(q.y - spot.y) > 6) return false; const [qx, qz] = size(q.type, (q.rot || 0) - F.a), at = own(q.x, q.z); return Math.abs(at.x - p.x) < hx + qx && Math.abs(at.z - p.z) < hz + qz; });
+    const free = (p) => flat(type) || !d.props.some((q) => { if (flat(q.type) || !PROP_TYPES[q.type] || Math.abs(q.y - spot.y) > 6) return false; const [qx, qz] = size(q.type, (q.rot || 0) - F.a, q.variant), at = own(q.x, q.z); return Math.abs(at.x - p.x) < hx + qx && Math.abs(at.z - p.z) < hz + qz; });
     const home = fix(spot.x, spot.z);
     let at = home;
     for (let r = 6; !free(at) && r <= (like ? 168 : 60); r += 6) for (let a = 0; a < 16; a++) { const p = fix(spot.x + Math.cos(a * Math.PI / 8) * r, spot.z + Math.sin(a * Math.PI / 8) * r); if (free(p)) { at = p; break; } }
@@ -1729,7 +1735,7 @@ export class ToolController {
   variantFor(type) {
     const s = this.app.settings;
     if (type === 'jug') return this.currentSub() === 'pump' ? 1 : 0;
-    return { stairs: s.stairRise, chair: s.chairStyle, couch: s.couchShape, rug: s.rugStyle }[type] || 0;
+    return { stairs: s.stairRise, chair: s.chairStyle, couch: s.couchShape, dining: s.diningSize, rug: s.rugStyle }[type] || 0;
   }
   /** The pump button on a jug that has none fits one; on a jug that has one, takes it off. */
   pumpJug(id) {
@@ -1872,7 +1878,7 @@ export class ToolController {
   removeProp(id) {
     this.d.checkpoint();
     const p = this.d.props.find((q) => q.id === id);
-    if (p && isFixed(p)) { this.d.undoStack.pop(); return; }
+    if (p && (isFixed(p) || isHeld(this.d, p))) { this.d.undoStack.pop(); return; }
     this.d.props = this.d.props.filter((q) => q.id !== id);
     this.d.strings = this.d.strings.filter((q) => q.id !== id);
     this.app.edited('prop', { noCheckpoint: true });

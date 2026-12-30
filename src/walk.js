@@ -196,7 +196,7 @@ export class Walker {
         if (own.solids) { // trailers and buildings bring their own boxes
           for (const b of own.solids) put(b.clone().applyMatrix4(it.group.matrixWorld));
           for (const door of own.doors || []) this.swinging.push({ door, box: Object.assign(door.box.clone().applyMatrix4(it.group.matrixWorld), { f }) });
-        } else if (it.obj.type === 'couch') it.group.traverse((o) => { if (o.isMesh) put(new THREE.Box3().setFromObject(o)); });
+        } else if (it.obj.type === 'couch' || it.obj.type === 'dining') it.group.traverse((o) => { if (o.isMesh) put(new THREE.Box3().setFromObject(o)); });
         else put(new THREE.Box3().setFromObject(it.group));
         if (f) { it.group.rotation.y = rot; it.group.updateWorldMatrix(true, true); }
         it.group.scale.copy(s); it.group.position.y = y;

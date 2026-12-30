@@ -13,6 +13,7 @@ export const PROP_TYPES = {
   armchair: { name: 'Armchair', icon: '💺', w: 36, d: 34 },
   chair: { name: 'Chair', icon: '🪑', w: 18, d: 18 },
   stool: { name: 'Stool', icon: '🍄', w: 16, d: 16 },
+  dining: { name: 'Dining table', icon: '🍽️', w: 108, d: 74 },
   table: { name: 'Work table', icon: '🪵', w: 72, d: 36 },
   bookshelf: { name: 'Bookshelf', icon: '📚', w: 36, d: 12 },
   shelving: { name: 'Open shelving', icon: '🗄️', w: 48, d: 18 },
@@ -80,6 +81,20 @@ function jugMats() {
     steel: std({ color: '#c9ced2', metalness: 0.9, roughness: 0.22 }), led: std({ color: '#7fd0ff', emissive: '#39a8ff', emissiveIntensity: 1.4 }),
   });
 }
+/** A dining table comes with its chairs: [table length, table depth, places along each side, a chair at each end]. */
+export const DINING = [['Six chairs', 72, 36, 2, true], ['Four chairs', 72, 36, 2, false], ['Eight chairs', 96, 48, 3, true]];
+function diningChairs(variant) {
+  const [, L, D, n, ends] = DINING[variant || 0], out = [];
+  for (let i = 0; i < n; i++) for (const s of [-1, 1]) out.push({ x: (i - (n - 1) / 2) * (L - 8) / n, z: s * (D / 2 + 9), rot: s < 0 ? 0 : Math.PI });
+  if (ends) for (const s of [-1, 1]) out.push({ x: s * (L / 2 + 9), z: 0, rot: s < 0 ? Math.PI / 2 : -Math.PI / 2 });
+  return out;
+}
+/** The ground an item covers, inches: { w, d }. */
+export function sizeOf(type, variant) {
+  if (type !== 'dining') return PROP_TYPES[type];
+  const [, L, D, , ends] = DINING[variant || 0];
+  return { w: L + (ends ? 36 : 0), d: D + 38 };
+}
 /**
  * Where a person can sit on an item, in the item's own space (inches): seat top and the way the sitter faces.
  */
@@ -92,6 +107,7 @@ export function seatsOf(p) {
     for (const s of wings) for (let i = 0; i < 2; i++) out.push({ x: s * (hw - 19), y: 19.2, z: 28.6 + i * 25.6, face: s > 0 ? -Math.PI / 2 : Math.PI / 2 });
     return out;
   }
+  if (p.type === 'dining') return diningChairs(p.variant).map((c) => ({ x: c.x, y: 19.8, z: c.z, face: c.rot }));
   const one = { armchair: [19.2, 3], chair: [18.7, 0], stool: [30.1, 0], floorchair: [3.5, 2], zafu: [6.8, -2] }[p.type];
   return one ? [{ x: 0, y: one[0], z: one[1], face: 0 }] : [];
 }
@@ -291,6 +307,28 @@ export function buildProp(M, p) {
       const ring = new THREE.Mesh(new THREE.TorusGeometry(5.6, 0.4, 6, 24), M.wood);
       ring.rotation.x = Math.PI / 2; ring.position.y = 10; ring.castShadow = true;
       g.add(ring);
+      break;
+    }
+    case 'dining': {
+      const [, L, D] = DINING[p.variant || 0], f = fabric(M, col), chairs = diningChairs(p.variant);
+      g.add(mesh(bx(L, 1.5, D), M.wood, 0, 29.5, 0));
+      for (const x of [-1, 1]) for (const z of [-1, 1]) g.add(mesh(bx(3, 28.7, 3), M.navy, x * (L / 2 - 4), 14.4, z * (D / 2 - 4)));
+      for (const z of [-1, 1]) g.add(mesh(bx(L - 11, 3.2, 1.5), M.orange, 0, 27.1, z * (D / 2 - 4)));
+      for (const x of [-1, 1]) g.add(mesh(bx(1.5, 3.2, D - 11), M.orange, x * (L / 2 - 4), 27.1, 0));
+      // a cloth down the middle, a pot and a place laid for everyone
+      g.add(mesh(bx(L * 0.72, 0.3, 11), f, 0, 30.4, 0));
+      g.add(mesh(cyl(3.4, 4.2, 5, 20), M.terracotta, 0, 33, 0)); g.add(mesh(cyl(1, 3.2, 1.4, 16), M.terracotta, 0, 36.2, 0)); g.add(mesh(cyl(0.6, 0.6, 2.6, 8), M.terracotta, 4.6, 34, 0, 0, 0, -0.9));
+      for (const c of chairs) {
+        const s = new THREE.Group();
+        s.position.set(c.x, 0, c.z); s.rotation.y = c.rot;
+        s.add(mesh(rbox(17.5, 1.5, 16.5, 0.6), M.wood, 0, 17.6, 0), mesh(rbox(16.4, 1.7, 15.4, 0.8), f, 0, 19, 0));
+        for (const [x, z] of [[-7.5, -7], [7.5, -7], [-7.5, 7], [7.5, 7]]) s.add(mesh(bx(1.4, 17, 1.4), M.darkWood, x, 8.5, z));
+        for (const x of [-7.5, 7.5]) s.add(mesh(bx(1.4, 18, 1.4), M.darkWood, x, 26.4, -7.8, -0.08));
+        for (let i = 0; i < 3; i++) s.add(mesh(bx(15, 2.4, 0.8), M.wood, 0, 24 + i * 4.6, -7.7 - i * 0.37, -0.08));
+        g.add(s);
+        const end = Math.abs(c.x) > L / 2, px = end ? Math.sign(c.x) * (L / 2 - 8) : c.x, pz = end ? 0 : Math.sign(c.z) * (D / 2 - 7);
+        g.add(mesh(cyl(4.6, 3.2, 0.7, 24), M.shade, px, 30.65, pz)); g.add(mesh(cyl(2.4, 1.6, 1.9, 18), M.terracotta, px, 31.9, pz));
+      }
       break;
     }
     case 'table': {

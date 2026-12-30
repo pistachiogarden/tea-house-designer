@@ -115,8 +115,11 @@ export function slope(k, mat, x0, x1, [za, ya], [zb, yb], t, opts = {}) {
   const w = (x1 - x0) / opts.panels;
   for (let i = 0; i < opts.panels; i++) {
     const at = new THREE.Matrix4().makeTranslation(-(x1 - x0) / 2 + (i + 0.5) * w, 0, 0).premultiply(m);
-    k.add('steel', new THREE.BoxGeometry(w - 1.5, 1.4, len).translate(0, 0.7, 0), at);
-    k.add(mat, new THREE.PlaneGeometry(len - 1, w - 2.5).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).translate(0, 1.5, 0), at);
+    // a frame of four rails with the cells let into it and a sheet behind: no two faces lie close together, so nothing flickers from afar
+    const W = w - 1.5, R = 1.3;
+    for (const s of [-1, 1]) { k.add('steel', new THREE.BoxGeometry(R, 1.8, len).translate(s * (W - R) / 2, 0.9, 0), at); k.add('steel', new THREE.BoxGeometry(W - 2 * R, 1.8, R).translate(0, 0.9, s * (len - R) / 2), at); }
+    k.add(mat, new THREE.PlaneGeometry(len - 2 * R, W - 2 * R).rotateZ(Math.PI / 2).rotateX(-Math.PI / 2).translate(0, 1.2, 0), at);
+    k.add('steel', new THREE.PlaneGeometry(W - 2 * R, len - 2 * R).rotateX(Math.PI / 2).translate(0, 0.3, 0), at);
   }
 }
 /** Hitch: an A of two bars, coupler and jack. */

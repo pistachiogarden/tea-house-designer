@@ -21,7 +21,7 @@ import { Creator } from './creator.js';
 import { catalogWheel, cellOf } from './actions.js';
 import { marsSite, isSite, KINDS, CHIBA, CENTER, OPEN_ZONE, kindName } from './site.js';
 import { Compass } from './compass.js';
-import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt, standHouses, namedBuildings, labelOf, setLabel, growAtCamp } from './buildings.js';
+import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt, standHouses, namedBuildings, labelOf, setLabel, growAtCamp, contentsOf } from './buildings.js';
 import { MenuScene } from './menu.js';
 import { audio } from './audio.js';
 import { warmUp } from './warmup.js';
@@ -30,6 +30,7 @@ import { specsMarkdown, specsCSV, download } from './exporter.js';
 import { randomSeedString } from './rng.js';
 import { redesignRoom, sizeTag } from './teaGenerator.js';
 import { resizeBuilding } from './resize.js';
+import { inAnnex, annexCells, annexHome, settleAnnex, keepDoor, fitSteps, raiseFloor } from './dock.js';
 
 const $ = (s) => document.querySelector(s);
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -75,7 +76,7 @@ class App {
     await nextFrame();
 
     const ticked = localStorage.getItem('mrd.rooms');
-    this.settings = { plan: 'tea:any', rooms: new Set(ticked === null ? ['lounge', 'kitchen', 'desk', 'board', 'fabric'] : ticked.split(',').filter(Boolean)), height: 144, paint: 'brick', wallPaint: 'natural', fabric: '#c8873a', cloth: '#c2453a', clothPattern: 2, brush: '#2f8a84', brushSize: 3, chairStyle: 0, stairRise: 96, couchShape: 0, rugStyle: 0, snap: 6, seeThrough: false, grid: localStorage.getItem('mrd.grid') === '1', ring: localStorage.getItem('mrd.ring') !== '0', zone: localStorage.getItem('mrd.zone') !== '0' };
+    this.settings = { plan: 'tea:any', rooms: new Set(ticked === null ? ['lounge', 'kitchen', 'desk', 'board', 'fabric'] : ticked.split(',').filter(Boolean)), height: 144, paint: 'brick', wallPaint: 'natural', fabric: '#c8873a', cloth: '#c2453a', clothPattern: 2, brush: '#2f8a84', brushSize: 3, chairStyle: 0, diningSize: 0, stairRise: 96, couchShape: 0, rugStyle: 0, snap: 6, seeThrough: false, grid: localStorage.getItem('mrd.grid') === '1', ring: localStorage.getItem('mrd.ring') !== '0', zone: localStorage.getItem('mrd.zone') !== '0' };
     this.design = new Design();
     this.version = 0;
     this.modified = false;
@@ -444,6 +445,7 @@ class App {
     }
   }
   edited(kind, opts = {}) {
+    if ((kind === 'wall' || kind === 'bays' || kind === 'beam') && keepDoor(this.design)) { fitSteps(this.design, annexCells(this.design)); this.toast(`The ${labelOf(this.design, annexCells(this.design))} always keeps a door to the outside`); }
     this.version++;
     if (kind !== 'mural') { // brush strokes leave the building alone
       this.builder.noPop = !!opts.noPop;
@@ -617,9 +619,16 @@ class App {
     this.tools.selected = null;
     if (!canAdd(d)) d.clear();
     const label = replace ? labelOf(d, replace) : '';
+    const joined = replace && inAnnex(d, replace[0]) && { hole: Math.max(...replace.map((c) => (c.levels.find((l) => d.isFloor(c, l)) || { hole: 0 }).hole)) };
     if (replace) removeBuilding(d, replace);
     const first = !d.cells.size, { name, cells } = addBuilding(d, seed, plan, spot);
     setLabel(d, cells, label);
+    if (joined) { // at the Mesa: the floor goes back to the height it had, and the way in stays clear
+      if (joined.hole > 6) raiseFloor(d, cells, joined.hole, contentsOf(d, cells));
+      const [hx, hz] = annexHome(d.props.find((p) => p.type === 'trailer'));
+      d.props = d.props.filter((p) => isSite(p) || Math.hypot(p.x - hx, p.z - hz) > 62 || p.y < 1 || !buildingAt(d, cells[0].i, cells[0].j).includes(cellAtPoint(d, p.x, p.z)));
+      settleAnnex(d);
+    }
     if (first) { d.seed = seed; d.plan = plan; }
     const b = boxOf(d, cells), { x: cx, z: cz } = middleOf(b);
     this.version++;
@@ -640,13 +649,13 @@ class App {
     const d = this.design;
     d.checkpoint();
     const done = resizeBuilding(d, cells, w, len);
-    if (!done) { d.undoStack.pop(); this.toast(`No room for ${sizeName(w, len)} here. Move the building first.`); audio.play('error', { volume: 0.4 }); return null; }
+    if (!done) { d.undoStack.pop(); this.toast(`No room for ${sizeName(w, len)} here.${inAnnex(d, cells[0]) ? ' Something stands in the way.' : ' Move the building first.'}`); audio.play('error', { volume: 0.4 }); return null; }
     this.tools.selected = null;
     this.version++;
     const at = middleOf(boxOf(d, done.cells));
     this.edited('bays', { noCheckpoint: true });
     this.decor.puff(new THREE.Vector3(at.x * IN, 0.1, at.z * IN), 14, '#c98a62', 2.6);
-    this.toast(`Now ${sizeName(w, len)}${done.lost ? `. ${done.lost} thing${done.lost > 1 ? 's' : ''} had no room; Ctrl+Z brings ${done.lost > 1 ? 'them' : 'it'} back` : ''}`);
+    this.toast(`${inAnnex(d, done.cells[0]) ? `${labelOf(d, done.cells)}, ${sizeName(w, len)}` : `Now ${sizeName(w, len)}`}${done.lost ? `. ${done.lost} thing${done.lost > 1 ? 's' : ''} had no room; Ctrl+Z brings ${done.lost > 1 ? 'them' : 'it'} back` : ''}`);
     audio.play('confirm', { volume: 0.5 });
     return done.cells;
   }
@@ -899,6 +908,9 @@ class App {
     for (const [u, on] of [['uRing', this.settings.ring], ['uZone', this.settings.zone]]) { const m = this.world.marks[u]; m.value += ((on && this.design.site ? 1 : 0) - m.value) * Math.min(1, dt * 6); }
 
     this.builder.update(dt);
+    // from high up nothing is right in front of the lens: starting to measure further out tells far surfaces apart better
+    const near = this.walk ? 0.1 : THREE.MathUtils.clamp(Math.min(this.camera.position.y, this.camera.position.distanceTo(this.controls.target)) * 0.02, 0.1, 0.6);
+    if (Math.abs(near - this.camera.near) > 0.01) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
     this.world.update(dt, this.t, this.camera);
     this.decor.update(dt, this.t, this.camera, this.world.night);
     this.cloth.update();

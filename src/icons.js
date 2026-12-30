@@ -13,6 +13,7 @@ const P = {
   building: '<path d="M4 20V9.5L12 5l8 4.5V20z"/><path d="M4 12.5h16M9.5 20v-4.5h5V20"/>',
   share: '<path d="M12 15V3.8M8 7.6l4-3.9 4 3.9"/><path d="M5 12.5V20h14v-7.5"/>',
   doc: '<path d="M6 3.5h8l4 4V20.5H6z"/><path d="M9 11h6M9 14.2h6M9 17.3h3.6"/>',
+  dining: '<path d="M5.5 10.5h13M12 10.5V19M9 19h6M3 6.5V19M3 14h4v5M21 6.5V19M21 14h-4v5"/>',
   table: '<path d="M4 5h16v14H4zM4 9.7h16M4 14.3h16M10 5v14"/>',
   code: '<path d="m8 7-5 5 5 5M16 7l5 5-5 5M13.6 5l-3.2 14"/>',
   camera: '<path d="M3.5 7.5h4L9 5h6l1.5 2.5h4V19h-17z"/><circle cx="12" cy="13" r="3.4"/>',

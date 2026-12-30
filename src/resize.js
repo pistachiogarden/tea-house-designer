@@ -2,6 +2,7 @@ import { Design, cellKey, slotKey } from './design.js';
 import { levelTop } from './config.js';
 import { BAND, bandOf, isRack, lineX, lineZ, plotAt, rowRange, teaDeckSheets, cellAtPoint, STRAIGHT } from './layout.js';
 import { DEPTHS_FT } from './teaGenerator.js';
+import { inAnnex, isStep, fitSteps, settleAnnex } from './dock.js';
 import { shapeOf, contentsOf, clearFor, freePlot, sizeRect, fireOk, takeAway } from './buildings.js';
 
 const PX = 147;
@@ -22,7 +23,8 @@ export function resizeBuilding(d, cells, w, len) {
   const f = old.f, skip = new Set(cells), own = new Set(inside.props);
   // grow to the right and to the front; where something is in the way, to the left or the back
   let place = null;
-  for (const left of [0, 1]) for (const back of [0, 1]) {
+  const joined = inAnnex(d, cells[0]); // at the Mesa it keeps hold of the door: wider past the bumper, longer away from it
+  for (const left of joined ? [0] : [0, 1]) for (const back of joined ? [1] : [0, 1]) {
     const r = sizeRect(old.x0 - (left ? (w - old.w) * PX : 0), old.z0 - (back ? (len - old.len) * 12 : 0), w, len);
     if (!place && !clearFor(d, { ...r, f }, skip, own, { dock: true })) place = { r: { ...r, f }, left };
   }
@@ -107,6 +109,7 @@ export function resizeBuilding(d, cells, w, len) {
     return [ox * PX, dz];
   };
   for (const p of inside.props) {
+    if (isStep(p) && !inside.indoors(p.x, p.z)) continue; // steps are set at the doors again
     const m = inside.indoors(p.x, p.z) ? shift(p.x, p.z) : [0, L1 - L0]; // a fire in the yard keeps its distance from the front
     if (!m) { lost++; continue; }
     t.props.push({ ...p, x: p.x - old.x0 + m[0], z: p.z - old.z0 + m[1] });
@@ -127,6 +130,7 @@ export function resizeBuilding(d, cells, w, len) {
   freePlot(d, cells);
   const stood = standBuilding(d, t, place.r);
   if (name) d.plots.get(bandOf(stood[0].i)).name = name;
+  if (joined) settleAnnex(d); else fitSteps(d, stood);
   const before = d.props.length;
   d.props = d.props.filter((p) => p.type !== 'firepit' || fireOk(d, p.x, p.z)); // a fire that ended up too close
   return { cells: stood, lost: lost + before - d.props.length };
