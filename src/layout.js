@@ -247,22 +247,46 @@ export function teaDeckSheets(d) {
 }
 export const deckLift = (s) => PLY_T / 2 + s.layer * PLY_T;
 
-/**
- * 2x4s on edge at 24" centres. Under floors and ceilings they lie across the beams and run on past them, side by side with
- * the ones of the next row, so they lift the plywood. Under desks and shelves they fit in between, flush with the beams.
- */
-export function teaJoists(d) {
+/** Which 2x4s make up a line this long, in feet: 16s first, then an 8, then a 4. 24 ft is a 16 and an 8, with nothing cut. */
+export function stockFor(len) {
+  let ft = Math.max(1, Math.ceil((len - 3) / 48)) * 4;
   const out = [];
+  for (const L of [16, 8, 4]) while (ft >= L) { out.push(L); ft -= L; }
+  return out;
+}
+/**
+ * 2x4s on edge at 24" centres. Under floors and ceilings they lie across the beams in one line from the front of the building
+ * to the back: boards butt end to end, and a 4 ft sister on the side is screwed into both. The joints alternate between the
+ * two ends from one line to the next. Under desks and shelves single boards fit in between, flush with the beams.
+ * Each board: { ft, x, z0, z1, top, sister, i, parts: the rows it passes, [{ j, li, z0, z1 }] }.
+ */
+export function teaLumber(d) {
+  const out = [], n = Math.round(d.span / 24);
+  const rowAt = (i, j, hole) => {
+    const c = d.getCell(i, j), li = c ? c.levels.findIndex((l) => l.hole === hole && l.deck && l.front && l.back) : -1;
+    return li >= 0 && d.onJoists(c, c.levels[li]) ? { j, li } : null;
+  };
+  const lay = (i, rows, z0, z1, top) => {
+    const x0 = lineX(d, i) + HP, stock = stockFor(z1 - z0);
+    const put = (ft, x, a, b, sister) => out.push({ ft, x, z0: a, z1: b, top, sister, i, parts: rows.map((r, q) => ({ ...r, z0: q ? Math.max(a, lineZ(d, r.j)) : a, z1: q < rows.length - 1 ? Math.min(b, lineZ(d, r.j + 1)) : b })).filter((r) => r.z1 - r.z0 > 0.01) });
+    for (let k = 0; k <= n; k++) {
+      const x = Math.min(x0 + d.span - 1.25, Math.max(x0 + 1.25, x0 + k * 24)), order = k % 2 ? [...stock].reverse() : stock;
+      let z = z0;
+      order.forEach((ft, q) => {
+        const e = q === order.length - 1 ? z1 : Math.min(z1, z + ft * 12);
+        put(ft, x, z, e, false);
+        if (q) put(4, x + (k === n ? -1.5 : 1.5), Math.max(z0, z - 24), Math.min(z1, z + 24), true);
+        z = e;
+      });
+    }
+  };
   for (const c of d.cells.values()) c.levels.forEach((lv, li) => {
     if (!lv.deck || !lv.front || !lv.back) return;
-    const x0 = lineX(d, c.i) + HP, n = Math.round(d.span / 24);
-    const over = d.onJoists(c, lv), side = over && c.j % 2 ? 1.6 : 0;
-    const past = (j) => { const q = d.getCell(c.i, j); return !over ? -0.9 : q && q.levels.some((l) => l.hole === lv.hole && l.deck && l.front && l.back) ? 7 : 1.4; };
-    const z0 = lineZ(d, c.j) - past(c.j - 1), z1 = lineZ(d, c.j + 1) + past(c.j + 1), top = levelTop(lv.hole) + (over ? JOIST : 0);
-    for (let k = 0; k <= n; k++) {
-      const x = Math.min(x0 + d.span - 1.25, Math.max(x0 + 1.25, x0 + k * 24)) + (k === n ? -side : side);
-      out.push({ i: c.i, j: c.j, li, x, z0, z1, top });
-    }
+    if (!d.onJoists(c, lv)) { lay(c.i, [{ j: c.j, li }], lineZ(d, c.j) + 0.9, lineZ(d, c.j + 1) - 0.9, levelTop(lv.hole)); return; }
+    if (rowAt(c.i, c.j - 1, lv.hole)) return; // part of the line that starts further forward
+    const rows = [];
+    for (let j = c.j, r; (r = rowAt(c.i, j, lv.hole)); j++) rows.push(r);
+    lay(c.i, rows, lineZ(d, c.j) - HP, lineZ(d, rows[rows.length - 1].j + 1) + HP, levelTop(lv.hole) + JOIST);
   });
   return out;
 }

@@ -3,14 +3,14 @@ import { PROP_TYPES } from './furniture.js';
 import { isSite } from './site.js';
 import { cellAtPoint } from './layout.js';
 import { listBuildings, boxOf } from './buildings.js';
-import { isTea, isRack, gapOf, frontZ, backZ, teaDeckSheets, teaJoists, clothSpot } from './layout.js';
+import { isTea, isRack, gapOf, frontZ, backZ, teaDeckSheets, teaLumber, clothSpot } from './layout.js';
 
 /** Bill of materials + dimensions computed straight from the design data. */
 export function computeSpecs(d) {
   const tea = isTea(d);
   const e = d.extents();
   const specs = {
-    bays: [...d.cells.values()].filter((c) => isRack(d, c.j)).length, joists: 0, halves: 0,
+    bays: [...d.cells.values()].filter((c) => isRack(d, c.j)).length, lumber: { 16: 0, 8: 0, 4: 0 }, joists: 0, sisters: 0, sisterScrews: 0, lumberCut: 0, halves: 0,
     footprint: null,
     frames: {}, posts: 0, beams: 0, decks: 0, wallSheets: 0, paintedSheets: 0, windows: 0, doors: 0, doorways: 0,
     connectors: 0, pins: 0, anchors: 0, screws: 0, props: {}, stringFt: 0, bulbs: 0, levels: {}, bayTable: [],
@@ -40,7 +40,10 @@ export function computeSpecs(d) {
     const sheets = teaDeckSheets(d);
     specs.halves = sheets.filter((s) => s.half).length;
     specs.decks = sheets.length - specs.halves;
-    specs.joists = teaJoists(d).length;
+    for (const q of teaLumber(d)) {
+      specs.lumber[q.ft]++; specs.joists++;
+      if (q.sister) { specs.sisters++; specs.sisterScrews += 8; } else if (q.ft * 12 - (q.z1 - q.z0) > 6) specs.lumberCut++;
+    }
     for (const c of d.cells.values()) for (const lv of c.levels) if (lv.deck && lv.front && lv.back) {
       const k = Math.round(levelTop(lv.hole));
       specs.levels[k] = (specs.levels[k] || 0) + (d.span * (isRack(d, c.j) ? d.depth : gapOf(d, c.j))) / 144;
@@ -77,7 +80,7 @@ export function computeSpecs(d) {
   // rough weights (lb)
   let w = 0;
   for (const [h, n] of Object.entries(specs.frames)) w += n * (h / 12) * 7.5;
-  w += specs.beams * 32 + specs.plywood * 70 + specs.windows * 20;
+  w += specs.beams * 32 + specs.plywood * 70 + specs.windows * 20 + (specs.lumber[16] * 16 + specs.lumber[8] * 8 + specs.lumber[4] * 4) * 1.3;
   specs.weightLb = Math.round(w);
   return specs;
 }
@@ -123,7 +126,8 @@ export function specsMarkdown(d, extra = {}) {
   L.push('|---|---:|---|');
   for (const [h, n] of Object.entries(s.frames)) L.push(`| Upright frame ${ftIn(+h)} × ${d.depth}" | ${n} | 2 teardrop uprights + bracing each |`);
   L.push(`| Upright posts in layout | ${s.posts} | 2 per frame; bays in one line share the frame between them |`);
-  if (s.joists) L.push(`| 2×4 joists | ${s.joists} | on edge, 24" centres: across the beams under floors and ceilings, between them under shelves; have the spans checked |`);
+  for (const ft of [16, 8, 4]) if (s.lumber[ft]) L.push(`| 2×4 × ${ft}' | ${s.lumber[ft]} | ${ft === 4 && s.sisters ? `${s.sisters} are sisters, screwed on over the joints; ` : ''}on edge, 24" centres; have the spans checked |`);
+  if (s.sisters) L.push(`| Screws for the sisters | ~${s.sisterScrews} | 4 into each board at a joint |`);
   L.push(`| Step beams ${d.span}" | ${s.beams} | orange, teardrop connectors |`);
   L.push(`| Safety pins / locks | ${s.pins} | 2 per beam |`);
   L.push(`| Anchor bolts | ${s.anchors} | 2 per footplate |`);
@@ -153,7 +157,8 @@ export function specsCSV(d) {
   const rows = [['item', 'qty', 'unit', 'notes']];
   for (const [h, n] of Object.entries(s.frames)) rows.push([`Upright frame ${h}in x ${d.depth}in`, n, 'ea', '2 uprights + bracing']);
   rows.push([`Step beam ${d.span}in`, s.beams, 'ea', '']);
-  if (s.joists) rows.push(['2x4 joists', s.joists, 'ea', 'placeholder size - have spans checked']);
+  for (const ft of [16, 8, 4]) if (s.lumber[ft]) rows.push([`2x4 x ${ft}ft`, s.lumber[ft], 'ea', `${ft === 4 && s.sisters ? `${s.sisters} are sisters over butt joints - ` : ''}have spans checked`]);
+  if (s.sisters) rows.push(['Screws for sisters', s.sisterScrews, 'ea', 'estimate']);
   for (const b of buildingSizes(d)) rows.push(['Gap between racks', b.gap.replace(/" and /g, ' / '), 'in', `building ${b.size}`]);
   rows.push(['Beam safety pins', s.pins, 'ea', '']);
   rows.push(['Anchor bolts', s.anchors, 'ea', '']);

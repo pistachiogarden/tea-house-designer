@@ -6,14 +6,15 @@ import { sector, xy } from './wheel.js';
 import { icon } from './icons.js';
 
 /**
- * What a building is made of. A right click opens a circle at the mouse with the three big counts; a click on it opens the
+ * What a building is made of. A right click opens a circle at the mouse with the four big counts; a click on it opens the
  * whole list over the right third of the screen, which stays, and stays up to date, while you look around and build.
  */
-const R0 = 54, R1 = 142, S = R1 + 8, THIRD = (Math.PI * 2) / 3;
+const R0 = 54, R1 = 142, S = R1 + 8, QUARTER = Math.PI / 2;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ART = {
   plywood: '<path d="M5 10 21 4 30 24 14 31Z" fill="#d9a865" stroke="#8a5f2c" stroke-width="1.4" stroke-linejoin="round"/><path d="M10 12.5 18 28M14.5 10.5 22 26.5M18.6 8.6 26 24.6" stroke="#b07f40" stroke-width="1.1" fill="none"/>',
   uprights: '<path d="M9 3V31M25 3V31" stroke="#4b9186" stroke-width="4"/><path d="M10 9H24L10 18H24L10 27H24" stroke="#6fb5a9" stroke-width="2" fill="none" stroke-linejoin="round"/>',
+  lumber: '<path d="M3 23 20 5 24 7 7 26Z" fill="#e3bd7d" stroke="#93692f" stroke-width="1.2" stroke-linejoin="round"/><path d="M11 29 28 10 32 12 15 32Z" fill="#d2a45e" stroke="#93692f" stroke-width="1.2" stroke-linejoin="round"/>',
   beams: '<path d="M3 13H31V21H3Z" fill="#ee6a2b" stroke="#a63f10" stroke-width="1.3"/><path d="M4.5 10V24M29.5 10V24" stroke="#c9501a" stroke-width="3"/><path d="M7 16H27" stroke="#ffab7c" stroke-width="1.3"/>',
 };
 const art = (k) => `<svg viewBox="0 0 34 34" aria-hidden="true">${ART[k]}</svg>`;
@@ -70,11 +71,11 @@ export class Materials {
     if (this.mode === 'ring') this.drawRing(s, name); else this.drawList(d, s, name, top);
   }
   drawRing(s, name) {
-    const parts = [['plywood', s.plywood, 'Plywood'], ['uprights', s.uprights, 'Uprights'], ['beams', s.beams, 'Orange beams']];
+    const parts = [['plywood', s.plywood, 'Plywood'], ['uprights', s.uprights, 'Uprights'], ['lumber', s.joists, '2×4s'], ['beams', s.beams, 'Orange beams']];
     let segs = '', html = '';
     parts.forEach(([k, n, label], i) => {
-      const [x, y] = xy(i ? 90 : 101, [0, 2.26, -2.26][i]); // the lower two a little further down, where the circle is wide enough for their names
-      segs += `<path d="${sector(R0 + 5, R1, (i - 0.5) * THIRD, (i + 0.5) * THIRD)}"/>`;
+      const [x, y] = xy(i % 2 ? 97 : 100, i * QUARTER);
+      segs += `<path d="${sector(R0 + 5, R1, (i - 0.5) * QUARTER, (i + 0.5) * QUARTER)}"/>`;
       html += `<div class="m-part" style="left:${(x + S).toFixed(1)}px;top:${(y + S).toFixed(1)}px">${art(k)}<strong>${n}</strong><span>${label}</span></div>`;
     });
     this.ring.setAttribute('aria-label', `${name}: ${parts.map(([, n, l]) => `${n} ${l}`).join(', ')}. Open the full list`);
@@ -90,9 +91,10 @@ export class Materials {
       + big('plywood', s.plywood, 'Plywood', row('Floors and ceilings', s.decks + Math.ceil(s.halves / 2), s.halves ? `${Math.ceil(s.halves / 2)} cut into 4×4 halves` : '') + row('Walls', s.wallSheets, s.paintedSheets ? `${s.paintedSheets} painted` : '') + row('Doors', s.doors))
       + big('uprights', s.uprights, 'Uprights', Object.entries(s.frames).map(([h, n]) => row(`${ftIn(+h)} tall frames`, n, `${ftIn(d.depth)} deep`)).join('') + row('Posts', s.posts, '2 in each frame'))
       + big('beams', s.beams, 'Orange beams', row(`${ftIn(d.span)} beams`, s.beams) + row('Safety pins', s.pins, '2 for each beam'))
-      + group('Also needed', row('2×4s', s.joists) + row('Window sheets', s.windows, '4×8 polycarbonate') + row('Doorway openings', s.doorways) + row('Hinge and handle sets', s.doors) + row('Anchor bolts', s.anchors) + row('Screws', s.screws, 'about') + row('Fabric', s.cloths && `${Math.ceil(s.clothSqFt)} sq ft`) + row('String lights', s.stringFt && `${Math.ceil(s.stringFt)} ft`))
+      + big('lumber', s.joists, '2×4s', row('16 ft', s.lumber[16]) + row('8 ft', s.lumber[8], s.lumberCut ? `${s.lumberCut} cut to fit` : '') + row('4 ft', s.lumber[4], s.sisters ? (s.sisters === s.lumber[4] ? 'sisters over the joints' : `${s.sisters} are sisters`) : '') + row('Sister screws', s.sisterScrews, 'about, 4 into each board'))
+      + group('Also needed', row('Window sheets', s.windows, '4×8 polycarbonate') + row('Doorway openings', s.doorways) + row('Hinge and handle sets', s.doors) + row('Anchor bolts', s.anchors) + row('Screws', s.screws, 'about') + row('Fabric', s.cloths && `${Math.ceil(s.clothSqFt)} sq ft`) + row('String lights', s.stringFt && `${Math.ceil(s.stringFt)} ft`))
       + group('Furniture', props.map(([n, k]) => row(esc(n), k)).join(''))
-      + `<footer>About ${s.weightLb.toLocaleString()} lb of racks and sheets</footer></div>`;
+      + `<footer>About ${s.weightLb.toLocaleString()} lb of racks, sheets and 2×4s</footer></div>`;
     this.list.querySelector('.m-scroll').scrollTop = y;
     this.list.querySelector('.ib').onclick = () => this.close();
   }

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { POST, POST_GAUGE, HOLE_START, BEAM_H, BEAM_W, PLY_T, SHEET_L, SHEET_W, PAINTS, levelTop, IN } from './config.js';
 import { slotKey } from './design.js';
-import { isTea, isRack, frontZ, backZ, lineX, faceOrigin, teaDeckSheets, teaJoists, deckLift, frameOf, turnedBy, STRAIGHT } from './layout.js';
+import { isTea, isRack, frontZ, backZ, lineX, faceOrigin, teaDeckSheets, teaLumber, deckLift, frameOf, turnedBy, STRAIGHT } from './layout.js';
 import { hashString } from './rng.js';
 import { popUniforms } from './materials.js';
 import { markOut, outOf } from './seethrough.js';
@@ -289,14 +289,20 @@ export class StructureBuilder {
         this.sheet(A, { kind: 'deck', i: s.i, j: s.j, li: s.li }, s.key, s.x, s.top + deckLift(s), s.z, 'deck', s.w, s.h, this.deckColor(s.key), pop);
       }
       const tint = new THREE.Color(1.5, 1.08, 0.62); // golden pine, so they stand out from the plywood
-      for (const q of teaJoists(d)) {
+      for (const q of teaLumber(d)) {
         CUR_F = frameOf(d, q.i);
-        const pop = this.birth(`beam:joist:${q.i},${q.j}:${Math.round(q.x)}:${q.top}`, [q.x, q.top, (q.z0 + q.z1) / 2]);
-        const g = Math.abs(Math.round(q.x) * 7 + q.j * 13) % 10; // each stick shows another strip of grain, drawn out straight along it
+        const g = Math.abs(Math.round(q.x) * 7 + Math.round(q.z0 / 24) * 13 + (q.sister ? 5 : 0)) % 10; // each stick shows another strip of grain, drawn out straight along it
         const fc = { acc: A.plyFace, uv: uvWorld((p) => 0.07 + g * 0.035 + (p.x - q.x + p.y - q.top) / 70, (p) => g * 0.07 + (p.z - q.z0) / 480) };
-        A.plyFace.begin({ kind: 'deck', i: q.i, j: q.j, li: q.li });
-        aabb(q.x - 0.75, q.top - 3.5, q.z0, q.x + 0.75, q.top, q.z1, all6(fc), tint, pop);
-        A.plyFace.end();
+        for (const r of q.parts) { // one board, but a click on it means the row it was clicked in
+          const pop = this.birth(`beam:joist:${q.i},${r.j}:${Math.round(q.x * 2)}:${Math.round(r.z0)}:${q.top}`, [q.x, q.top, (r.z0 + r.z1) / 2]);
+          A.plyFace.begin({ kind: 'deck', i: q.i, j: r.j, li: r.li });
+          aabb(q.x - 0.75, q.top - 3.5, r.z0 + (r.z0 === q.z0 ? 0.04 : 0), q.x + 0.75, q.top, r.z1, all6(fc), tint, pop);
+          A.plyFace.end();
+        }
+        if (q.sister) for (const s of [-1, 1]) for (const [u, v] of [[5, 0.9], [5, 2.6], [17, 0.9], [17, 2.6]]) { // the screws, half on each board
+          const z = (q.z0 + q.z1) / 2 + s * u, side = Math.sign(q.x - lineX(d, q.i) - d.span / 2) > 0 && q.x > lineX(d, q.i) + d.span - 3 ? -1 : 1, x = q.x + side * 0.75;
+          A.zinc.begin(); aabb(x - 0.06, q.top - v - 0.2, z - 0.2, x + 0.06, q.top - v + 0.2, z + 0.2, all6({ acc: A.zinc }), WHITE, this.birth(`beam:joist:${q.i},${q.parts[0].j}:${Math.round(q.x * 2)}:${Math.round(q.parts[0].z0)}:${q.top}`, [q.x, q.top, z])); A.zinc.end();
+        }
       }
     }
 
