@@ -29,7 +29,7 @@ A cozy 3D designer for buildings made from teardrop pallet racks and uncut 4×8 
 | Scroll | Zoom, or turn the item you are holding |
 | Right-drag / middle-drag | Look around / pan |
 | W A S D | Move |
-| V | Walk inside |
+| V | Walk from where the camera is, looking the same way; V again goes back to building from there |
 | Esc | Settings |
 | Ctrl Z | Undo |
 

@@ -198,7 +198,7 @@ export class ToolController {
     if (m.down && p && p.mode === 'orbit') return; // the camera has it
     if (m.down && p && p.mode === 'grab') { this.moveGrab(); return; }
     this.call('move_', e);
-    if (!e.buttons) this.app.renderer.domElement.style.cursor = this.grabAt() ? 'grab' : this.tool === 'look' && (this.over || this.thingIsDoor()) ? 'pointer' : '';
+    if (!e.buttons) this.app.renderer.domElement.style.cursor = this.grabAt() ? 'var(--cur-open)' : this.tool === 'look' && (this.over || this.thingIsDoor()) ? 'var(--cur-point)' : '';
   }
   pointerUp(e) {
     this.setRay(e);
@@ -251,7 +251,7 @@ export class ToolController {
   }
   startGrab(g) {
     this.app.controls.enabled = false;
-    this.app.renderer.domElement.style.cursor = 'grabbing';
+    this.app.renderer.domElement.style.cursor = 'var(--cur-fist)';
     this.active = null;
     this.hover = null; this.hoverProp = null; this.hoverRug = false;
     if (g.kind === 'level') {

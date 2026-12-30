@@ -24,6 +24,7 @@ import { Compass } from './compass.js';
 import { addBuilding, removeBuilding, canAdd, boxOf, parkTrailer, siteExtents, addAnnex, listBuildings, shapeOf, sizeName, middleOf, straightened, buildingAt, standHouses, namedBuildings, labelOf, setLabel, growAtCamp, contentsOf } from './buildings.js';
 import { MenuScene } from './menu.js';
 import { audio } from './audio.js';
+import { redCursors } from './cursor.js';
 import { warmUp } from './warmup.js';
 import { generate, GENERATOR_VERSION, ROOMS } from './generator.js';
 import { specsMarkdown, specsCSV, download } from './exporter.js';
@@ -40,6 +41,7 @@ const easeInOut = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) 
 
 class App {
   async init() {
+    redCursors();
     this.audio = audio;
     const canvas = $('#view');
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: true, preserveDrawingBuffer: false });
@@ -761,8 +763,10 @@ class App {
     const w = this.walk;
     this.walk = null;
     w.dispose();
-    this.camera.position.copy(w.saved.p);
-    this.controls.target.copy(w.saved.t);
+    // the view stays where the eyes were, looking the same way; it turns around what was straight ahead
+    const c = this.camera, eye = c.position.clone(), dir = c.getWorldDirection(new THREE.Vector3()), hit = this.controls.pickPoint && this.controls.pickPoint(new THREE.Raycaster(eye, dir));
+    const far = hit ? hit.distanceTo(eye) : dir.y < -0.01 ? -eye.y / dir.y : 6;
+    this.controls.target.copy(eye).addScaledVector(dir, THREE.MathUtils.clamp(far, 1.5, 8));
     this.controls.enabled = true;
     document.body.classList.remove('walking');
     $('#walk-hint').classList.add('hidden');

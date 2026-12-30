@@ -78,7 +78,7 @@ export class CameraRig {
     if (!d.active) {
       if (Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 3) return; // a click is not a drag
       d.active = true;
-      this.dom.style.cursor = d.mode === 'pan' ? 'grabbing' : d.mode === 'dolly' ? 'ns-resize' : 'grabbing';
+      this.dom.style.cursor = 'var(--cur-fist)';
     }
     if (d.mode === 'look') this.look(dx, dy);
     else if (d.mode === 'orbit') this.orbit(dx, dy, d.pivot);

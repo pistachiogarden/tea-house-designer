@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { IN } from './config.js';
 import { seatsOf } from './furniture.js';
-import { turnedBy } from './layout.js';
+import { cellAtPoint, turnedBy } from './layout.js';
 import { DOORSTEP } from './site.js';
 import { listBuildings, boxOf, middleOf } from './buildings.js';
 
@@ -26,10 +26,10 @@ export class Walker {
     this.version = -1;
     this.ray = new THREE.Raycaster();
     const cam = app.camera;
-    this.saved = { p: cam.position.clone(), t: app.controls.target.clone(), fov: cam.fov };
+    this.saved = { fov: cam.fov };
     cam.fov = 68; cam.updateProjectionMatrix();
 
-    // start outside the front, looking in
+    // for when there is no room to stand where the camera is: outside the front, looking in
     const site = app.design.site, e = app.design.extents();
     this.yaw = 0; this.pitch = 0; // yaw 0 looks toward -z
     if (site) { // outside the building in view, else at Chiba's steps
@@ -42,7 +42,8 @@ export class Walker {
       const quarter = (e.x0 + e.x1) / 2 + Math.min(72, (e.x1 - e.x0) / 4);
       this.feet.set(quarter * IN, 0, e.z1 * IN + 3);
     } else this.feet.set(0, 0, 4);
-    this.y = 0;
+    this.startAt(cam);
+    this.y = this.feet.y;
 
     this._move = (ev) => {
       const locked = document.pointerLockElement === this.dom;
@@ -68,6 +69,26 @@ export class Walker {
     document.addEventListener('pointerlockchange', this._lock);
     this.lock();
     this.pose();
+  }
+  /** Stand under the camera, or on the nearest free floor to it, looking the way it looks. */
+  startAt(cam) {
+    const dir = cam.getWorldDirection(new THREE.Vector3()), up = new THREE.Vector3(0, 1, 0).applyQuaternion(cam.quaternion);
+    if (Math.hypot(dir.x, dir.z) < 0.05) dir.copy(up); // straight down: the top of the screen is ahead
+    const yaw = Math.atan2(-dir.x, -dir.z), d = this.app.design, boxes = this.solids(), { x: cx, z: cz } = cam.position;
+    const under = (x, z) => cellAtPoint(d, x / IN, z / IN), inside = !!under(cx, cz);
+    const stand = (x, z) => {
+      const c = under(x, z);
+      if (!!c !== inside) return null; // not through a wall: indoors stays indoors
+      const fl = c && c.levels.find((l) => d.isFloor(c, l));
+      const tops = c ? [fl ? d.surface(c, fl) * IN : 0] : [0, ...boxes.filter((b) => !b.prop && b.max.y < 1.6 && this.over(b, x, z, 0)).map((b) => b.max.y).sort((a, b) => a - b)];
+      return tops.find((y) => !this.hits(boxes, x, y, z, RADIUS + 0.05).length) ?? null;
+    };
+    for (let r = 0; r < 8; r += 0.3) for (let n = Math.max(1, Math.round(r * 12)), k = 0; k < n; k++) {
+      const a = yaw + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI * 2 / n), x = cx - Math.sin(a) * r, z = cz - Math.cos(a) * r, y = stand(x, z);
+      if (y === null) continue;
+      this.feet.set(x, y, z); this.yaw = yaw;
+      return;
+    }
   }
   lock() {
     try { const p = this.dom.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* drag-look still works */ }
@@ -188,13 +209,13 @@ export class Walker {
         const s = it.group.scale.clone(), y = it.group.position.y;
         it.group.scale.set(1, 1, 1); it.group.position.y = it.obj.y;
         // at an angle: measured straight, and turned as a box
-        const rot = it.obj.rot || 0, f = Math.abs(Math.sin(rot * 2)) > 0.002 ? turnedBy(it.obj.x, it.obj.z, rot) : null, put = (b) => this.fixed.push(Object.assign(b, { f }));
+        const rot = it.obj.rot || 0, f = Math.abs(Math.sin(rot * 2)) > 0.002 ? turnedBy(it.obj.x, it.obj.z, rot) : null, put = (b, prop = true) => this.fixed.push(Object.assign(b, { f, prop }));
         if (f) it.group.rotation.y = 0;
         it.group.updateWorldMatrix(true, true);
         // couches collide piece by piece, so you can walk into the middle of an L or a U
         const own = it.group.userData;
         if (own.solids) { // trailers and buildings bring their own boxes
-          for (const b of own.solids) put(b.clone().applyMatrix4(it.group.matrixWorld));
+          for (const b of own.solids) put(b.clone().applyMatrix4(it.group.matrixWorld), false);
           for (const door of own.doors || []) this.swinging.push({ door, box: Object.assign(door.box.clone().applyMatrix4(it.group.matrixWorld), { f }) });
         } else if (it.obj.type === 'couch' || it.obj.type === 'dining') it.group.traverse((o) => { if (o.isMesh) put(new THREE.Box3().setFromObject(o)); });
         else put(new THREE.Box3().setFromObject(it.group));
