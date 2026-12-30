@@ -54,7 +54,7 @@ export class UI {
     bar.innerHTML = html;
     // a piece of a building also offers the two bigger choices, on their own above the bar
     const home = t && buildingOf(app, t), top = $('#bar-top');
-    top.innerHTML = home ? btn({ id: 'place', label: 'Place objects', icon: 'sofa', run: () => this.placeObjects() }) + btn({ id: 'design', label: 'Design building', icon: 'building', run: () => app.creator.open({ replace: home.cells, cell: home.cell }) }) + (inAnnex(app.design, home.cell) ? '' : btn({ id: 'move', label: 'Move', icon: 'move', run: () => T.startMove(home.cells) })) + btn({ id: 'extend', label: 'Extend', icon: 'extend', run: () => this.extendMenu(t) }) : '';
+    top.innerHTML = home ? btn({ id: 'place', label: 'Place objects', icon: 'sofa', run: () => this.placeObjects() }) + btn({ id: 'design', label: inAnnex(app.design, home.cell) ? 'Redesign' : 'Design building', icon: 'building', run: () => app.creator.open({ replace: home.cells, cell: home.cell }) }) + (inAnnex(app.design, home.cell) ? '' : btn({ id: 'move', label: 'Move', icon: 'move', run: () => T.startMove(home.cells) })) + btn({ id: 'extend', label: 'Extend', icon: 'extend', run: () => this.extendMenu(t) }) : '';
     top.classList.toggle('hidden', !home);
     top.querySelectorAll('[data-a]').forEach((b) => (b.onclick = () => this.act(b.dataset.a)));
     bar.classList.toggle('sel', tool !== 'look' || !!t);

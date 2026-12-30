@@ -285,7 +285,7 @@ export class Design {
   toData() {
     const r = (v) => Math.round(v * 100) / 100, fine = (v) => Math.round(v * 1e4) / 1e4;
     return {
-      v: 6,
+      v: 7,
       plan: this.plan || undefined,
       y: isTea(this) ? 1 : undefined,
       s: this.span,
@@ -340,7 +340,7 @@ export class Design {
     }
     if (!(d.v >= 5) && isTea(this)) this.layJoists();
     if (!(d.v >= 3)) this.prunePanels();
-    if (!(d.v >= 6) && Design.upgrade) Design.upgrade(this); // see buildings.js
+    if (!(d.v >= 7) && Design.upgrade) Design.upgrade(this); // see buildings.js
     this.emit('load');
   }
   /** Older saves had the plywood straight on the beams: everything on it comes up with the 2x4s, and desks keep their height. */

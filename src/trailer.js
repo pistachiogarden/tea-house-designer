@@ -342,6 +342,22 @@ const built = new Map(); // one set of shapes for each way it can face
 const heading = (rot) => ((Math.round((rot || 0) * 1000) % 6283) + 6283) % 6283;
 
 /** variant 1 leaves the roof off, like the drawing. `soft` is the upholstery. */
+/** The Mesa's two black steps on their own, with the high one at the back. They stand under a floor `rise` inches up. */
+export function buildSteps(rise) {
+  const M = materials(), g = new THREE.Group(), k = rise / F;
+  const box = (mat, x0, x1, y0, y1, z0, z1) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), M[mat]);
+    m.position.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    m.castShadow = m.receiveShadow = true;
+    g.add(m);
+  };
+  for (const [n, y] of [[0, 20 * k], [1, 10 * k]]) {
+    const z = n * 10 - 10.25;
+    box('black', -13, 13, y - 1.4, y, z, z + 10.5);
+    for (const x of [-13, 12]) box('steel', x, x + 1, 0, y - 1.4, z + 1, z + 9.5);
+  }
+  return g;
+}
 export function buildTrailer(p, soft) {
   const q = heading(p.rot), M = materials();
   if (!built.has(q)) built.set(q, construct(p.rot || 0));

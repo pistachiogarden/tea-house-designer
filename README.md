@@ -8,13 +8,13 @@ A cozy 3D designer for buildings made from teardrop pallet racks and uncut 4×8 
 - Click a floor, wall, rack or ceiling to add what fits there: furniture, fabric, lights, paint.
 - Size a structure in 12′ steps one way and 8′ steps the other, from 12′ × 16′ to 48′ × 40′. Resizing keeps what is inside.
 - Move a whole structure anywhere on the map, with everything in it, and scroll to turn it in 15° steps.
-- Extend a structure in whole 8′ sections, 12′ along the beams, floor and ceiling included: click an upright, cross brace or floor beam on its edge.
+- Extend a structure in whole 8′ sections, 12′ along the beams, with floor, ceiling and walls that match the ones beside them: click an upright, cross brace or floor beam on its edge.
 - Floors and ceilings lie on 2×4s set on edge across the orange beams, as they do at the camp. Desks and shelves sit straight on their beams.
 - A compass strip along the top follows the camera; click it to face north. On Mars a compass circle marks the centre of the camp, and a light red zone the north-east quadrant that may stay open. Both ground marks can be switched off in Settings.
 - Stand a frame right against the Mesa: near its walls it snaps flush, its floor can be raised level with the door, and canvas closes the gap to the roof.
 - Redesign a building, or just one of its rooms.
 - Park the Mesa, a 33′ 6″ travel trailer built from its real floorplan, beside your buildings: take its roof off, walk in, sit down.
-- Or choose Build on Mars and add to the camp as it stands: Chiba with its hang room and hall of screens, the Mesa, the Eagle, the trailers, the pods, the Thunderdome, the Doom Department of Makers, 24 × 24 frames for the Dojo, Colab Communal and Steeping Space, and the Dining Car, 12 × 24, always joined to the Mesa's kitchen door. Make it 24 × 24 and it is the Clubhouse. Furnish Chiba's floors, or put your own building beside it.
+- Or choose Build on Mars and add to the camp as it stands: Chiba with its hang room and hall of screens, the Mesa, the Eagle, the trailers, the pods, the Thunderdome, the Doom Department of Makers, 24 × 24 frames for the Dojo, Colab Communal and Steeping Space, and the Dining Car, 12 × 24, always joined to the Mesa's kitchen door. Make it 24 × 24 and it is the Clubhouse. Its Redesign keeps the Mesa's door and an entrance of its own, where the Mesa's black steps stand once the floor is raised. Furnish Chiba's floors, or put your own building beside it.
 - Copy furniture, lights and pods with Ctrl+C and Ctrl+V.
 - Build Empty starts on open ground instead. Seeds and saves work for both.
 - Walk around inside in first person, sit on the couches and open the doors.

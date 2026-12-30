@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import { icon } from './icons.js';
 import { ROOMS } from './generator.js';
 import { layoutsFor } from './teaGenerator.js';
+import { ANNEX_LAYOUTS, ENTRANCES } from './annex.js';
+import { inAnnex } from './dock.js';
 import { dropBuilding } from './actions.js';
-import { WIDTHS, LENGTHS, sizeName, sizeRect, findSpot, boxOf, buildingAt, roomAt, shapeOf, canAdd, middleOf } from './buildings.js';
+import { WIDTHS, LENGTHS, sizeName, sizeRect, findSpot, boxOf, buildingAt, roomAt, shapeOf, canAdd, middleOf, labelOf } from './buildings.js';
 import { ftIn, levelTop, JOIST } from './config.js';
 import { cellAtPoint, lineX, rowRange, isTea, frameOf } from './layout.js';
 
@@ -15,6 +17,7 @@ export class Creator {
     this.app = app;
     this.el = document.getElementById('creator');
     this.isOpen = false; this.w = 2; this.len = 24; this.layout = 'any'; this.roomWants = new Set(['lounge']);
+    this.annexWants = new Set(['dining', 'kitchen', 'lounge', 'fabric']); this.annexLayout = 'any'; this.way = 'any';
     this.el.addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.stopPropagation(); this.close(); } });
   }
   /** `replace` is a building to redesign, `cell` the bay of it that was clicked. */
@@ -75,6 +78,9 @@ export class Creator {
     if (this.app.tools.tool === 'create') this.app.selectTool('look', true);
     if (!silent) this.app.audio.play('close', { volume: 0.4 });
   }
+  /** The room at the Mesa has a Redesign of its own: it stays joined, and always has a way in from outside. */
+  get annex() { return this.replace && !!this.under && inAnnex(this.app.design, this.under[0]); }
+  get annexPlan() { return { layout: this.annexLayout, way: this.way, rooms: [...this.annexWants].join(',') }; }
   box(cells) { return boxOf(this.app.design, cells); }
   get fresh() { return !canAdd(this.app.design); }
   spot() {
@@ -84,7 +90,7 @@ export class Creator {
   }
   /** The outline on the ground while the panel is open. */
   frame(o) {
-    if (this.replace && (this.keep || !this.whole)) {
+    if (this.replace && (this.keep || !this.whole || this.annex)) {
       // the building, or the one room, that will change
       const d = this.app.design, y = levelTop(0) + JOIST;
       o.at(frameOf(d, this.under[0].i));
@@ -114,15 +120,17 @@ export class Creator {
   render() {
     const app = this.app, S = app.settings, rooms = S.rooms, L = layoutsFor(this.w, this.len);
     const pick = (label, key, list, cur) => `<div><span class="lbl">${label}</span><div class="seg wide">${list.map(([v, ft]) => `<button data-${key}="${v}" class="${v === cur ? 'on' : ''}">${ft}′</button>`).join('')}</div></div>`;
-    const one = this.replace && !this.whole, fixed = this.replace && (this.keep || one);
+    const one = this.replace && !this.whole, annex = this.annex, fixed = this.replace && (this.keep || one || annex), wants = one ? this.roomWants : annex ? this.annexWants : rooms;
+    const choose = (label, key, list, cur) => `<div><span class="lbl">${label}</span><div class="seg wide">${list.map(([v, n]) => `<button data-${key}="${v}" class="${String(v) === String(cur) ? 'on' : ''}">${n}</button>`).join('')}</div></div>`;
+    const own = annex && !one ? `<div class="size">${choose('Size', 'w', [[1, 'Dining Car, 12′'], [2, 'Clubhouse, 24′']], this.keep && this.w) + pick('Length', 'len', LENGTHS.map((l) => [l, l]), this.keep && this.len)}${choose('Entrance', 'way', Object.entries(ENTRANCES).filter(([v]) => v !== 'any'), this.way)}${choose('Rooms', 'plan', Object.entries(ANNEX_LAYOUTS).filter(([v]) => v !== 'any'), this.annexLayout)}</div>` : '';
     const size = one ? this.box(this.room) : this.replace ? this.box(this.under) : null, dims = size ? `${ftIn(size.x1 - size.x0)} × ${ftIn(size.z1 - size.z0)}` : '';
-    this.el.innerHTML = `<div class="cr-in"><header><div><h2>${one ? 'Redesign room' : this.replace ? 'Redesign building' : 'New building'}</h2><p>${fixed ? dims : this.replace ? `${dims}, a shape of its own. Create replaces it.` : 'Click the ground to move the spot'}</p></div><button class="ib" data-x title="Close (Esc)">${icon('close', 18)}</button></header>
+    this.el.innerHTML = `<div class="cr-in"><header><div><h2>${one ? 'Redesign room' : annex ? `Redesign ${labelOf(app.design, this.under)}` : this.replace ? 'Redesign building' : 'New building'}</h2><p>${annex && !one ? `${dims}, always joined to the Mesa` : fixed ? dims : this.replace ? `${dims}, a shape of its own. Create replaces it.` : 'Click the ground to move the spot'}</p></div><button class="ib" data-x title="Close (Esc)">${icon('close', 18)}</button></header>
       ${this.replace ? (this.room ? `<div class="seg wide"><button data-whole="1" class="${this.whole ? 'on' : ''}">Whole building</button><button data-whole="0" class="${this.whole ? '' : 'on'}">${this.many ? 'One room' : 'Furniture only'}</button></div>${one && this.many ? '<div class="note">Click a room in the building to pick it.</div>' : ''}` : '') : this.under && !this.fresh ? `<div class="seg wide"><button data-rep="0" class="${this.replace ? '' : 'on'}">Build beside</button><button data-rep="1" class="${this.replace ? 'on' : ''}">Replace this one</button></div>` : ''}
-      ${one ? '' : `<div class="size">${pick('Width', 'w', WIDTHS.map((w) => [w, w * 12]), this.w)}${pick('Length', 'len', LENGTHS.map((l) => [l, l]), this.len)}</div>`}
+      ${own}${one || annex ? '' : `<div class="size">${pick('Width', 'w', WIDTHS.map((w) => [w, w * 12]), this.w)}${pick('Length', 'len', LENGTHS.map((l) => [l, l]), this.len)}</div>`}
       <div class="cr-more open"><div>
-        ${one ? '' : `<label class="fl"><span>Layout</span><select data-layout><option value="any">Surprise me</option>${Object.entries(L).map(([v, n]) => `<option value="${v}" ${v === this.layout ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
-        <div class="lbl">${one ? 'What goes in this room' : 'Rooms to include'}</div>
-        <div class="chips">${ROOMS.map(([v, n]) => `<button data-room="${v}" class="${(one ? this.roomWants : rooms).has(v) ? 'on' : ''}">${n}</button>`).join('')}</div>
+        ${one || annex ? '' : `<label class="fl"><span>Layout</span><select data-layout><option value="any">Surprise me</option>${Object.entries(L).map(([v, n]) => `<option value="${v}" ${v === this.layout ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
+        <div class="lbl">${one ? 'What goes in this room' : annex ? 'What goes inside' : 'Rooms to include'}</div>
+        <div class="chips">${ROOMS.map(([v, n]) => `<button data-room="${v}" class="${wants.has(v) ? 'on' : ''}">${n}</button>`).join('')}</div>
         <label class="fl"><span>Seed</span><span class="seedbox"><input data-seed type="text" spellcheck="false" value="${this.seed.replace(/[&"<>]/g, '')}"><button class="ib" data-dice title="Shuffle the name">${icon('dice', 18)}</button></span></label>
         ${this.fresh && app.design.cells.size ? '<div class="note">This build uses another rack grid, so Create starts a fresh site. Ctrl+Z brings the old one back.</div>' : ''}
         ${fixed ? `<div class="two"><button class="cta" data-create>${icon('dice', 19)}Shuffle</button><button class="pill ghost" data-done>Done</button></div>` : `<button class="cta" data-create>Create ${sizeName(this.w, this.len)}</button>`}</div></div>${this.replace && this.whole ? `<button class="cr-drop danger" data-drop>${icon('trash', 17)}Remove building</button>` : ''}</div>`;
@@ -133,7 +141,10 @@ export class Creator {
     const done = this.el.querySelector('[data-done]'); if (done) done.onclick = () => this.close();
     const drop = this.el.querySelector('[data-drop]'); if (drop) drop.onclick = () => { const cells = this.under; this.close(true); dropBuilding(app, cells); };
     $$('[data-w], [data-len]').forEach((b) => (b.onclick = () => this.setSize(+(b.dataset.w || this.w), +(b.dataset.len || this.len))));
-    $$('[data-room]').forEach((b) => (b.onclick = () => { const set = one ? this.roomWants : rooms; set[set.has(b.dataset.room) ? 'delete' : 'add'](b.dataset.room); b.classList.toggle('on'); if (!one) app.saveRooms(); snd('toggle'); }));
+    // a second click on a choice leaves it to the shuffle again
+    $$('[data-way]').forEach((b) => (b.onclick = () => { this.way = this.way === b.dataset.way ? 'any' : b.dataset.way; snd('toggle'); this.render(); }));
+    $$('[data-plan]').forEach((b) => (b.onclick = () => { this.annexLayout = this.annexLayout === b.dataset.plan ? 'any' : b.dataset.plan; snd('toggle'); this.render(); }));
+    $$('[data-room]').forEach((b) => (b.onclick = () => { const set = wants; set[set.has(b.dataset.room) ? 'delete' : 'add'](b.dataset.room); b.classList.toggle('on'); if (wants === rooms) app.saveRooms(); snd('toggle'); }));
     const sel = this.el.querySelector('[data-layout]'), inp = this.el.querySelector('[data-seed]'), go = this.el.querySelector('[data-create]');
     if (!go) return;
     if (sel) sel.onchange = () => { this.layout = sel.value; sel.blur(); snd('toggle'); };
@@ -150,8 +161,8 @@ export class Creator {
   }
   /** A new building only changes its outline; one that stands grows or shrinks at once, with everything in it. */
   setSize(w, len) {
-    if (w === this.w && len === this.len) return;
-    if (this.replace && this.keep) {
+    if (w === this.w && len === this.len && !(this.annex && !this.keep)) return;
+    if (this.replace && (this.keep || this.annex)) {
       const cells = this.app.resizeBuilding(this.under, w, len);
       if (!cells) return;
       this.follow(cells);
@@ -162,11 +173,12 @@ export class Creator {
   }
   create() {
     const app = this.app;
-    if (this.replace && (this.keep || !this.whole)) {
+    if (this.replace && (this.keep || !this.whole || this.annex)) {
       // shuffle in place; the panel stays open for another try
       const typed = this.seed !== this.last; // a name typed by hand is used as it is
       const seed = typed && this.seed.trim() ? this.seed.trim() : app.randomSeed();
-      if (this.whole) {
+      if (this.whole && this.annex) this.follow(app.redesignAnnex(seed, this.annexPlan));
+      else if (this.whole) {
         this.follow(app.createBuilding({ w: this.w, len: this.len, layout: this.layout, seed, spot: this.keep, replace: this.under, still: true }));
       } else app.redesignRoom(this.room, seed, [...this.roomWants].join(','));
       this.seed = this.last = seed;

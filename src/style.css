@@ -348,3 +348,6 @@ body.in-menu #labels { opacity: 0; }
 @media (max-width: 720px) { #compass { width: 300px; } #compass svg { margin-left: -50px; } #seed-card { top: 76px; } body:not(.walking) #compass { left: auto; right: 16px; transform: none; } #toast { top: 180px; } }
 .dim-label.zone { background: rgba(150, 38, 28, 0.82); }
 .dim-label.place { background: rgba(28, 24, 23, 0.72); color: #fff4e0; font-size: 12px; letter-spacing: 0.02em; }
+/* on a low screen the panel scrolls, but its buttons stay in reach */
+#creator .cr-more.open > div { overflow: visible; }
+#creator .two { position: sticky; bottom: 0; z-index: 1; padding: 8px 0; margin-bottom: -8px; background: linear-gradient(transparent, rgba(30, 24, 21, 0.96) 30%); }

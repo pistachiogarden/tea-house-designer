@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { FABRICS } from './config.js';
 import { mulberry32 } from './rng.js';
-import { buildTrailer, TRAILER_SEATS } from './trailer.js';
+import { buildTrailer, buildSteps, TRAILER_SEATS } from './trailer.js';
 import { buildSite } from './yard.js';
 import { KINDS } from './site.js';
 import { TRAILER_W, TRAILER_D } from './config.js';
@@ -29,6 +29,7 @@ export const PROP_TYPES = {
   lantern: { name: 'Lantern', icon: '🏮', w: 8, d: 8 },
   firepit: { name: 'Fire pit', icon: '🔥', w: 40, d: 40 },
   stairs: { name: 'Rack stairs', icon: '🪜', w: 36, d: 128 },
+  steps: { name: 'Mesa steps', icon: '🪜', w: 26, d: 21 },
   trailer: { name: 'The Mesa trailer', icon: '🚐', w: TRAILER_W, d: TRAILER_D },
 };
 PROP_TYPES.lamp.icon = '💡';
@@ -82,6 +83,7 @@ function jugMats() {
   });
 }
 /** A dining table comes with its chairs: [table length, table depth, places along each side, a chair at each end]. */
+export const DINING_WOOD = '#c8873a';
 export const DINING = [['Six chairs', 72, 36, 2, true], ['Four chairs', 72, 36, 2, false], ['Eight chairs', 96, 48, 3, true]];
 function diningChairs(variant) {
   const [, L, D, n, ends] = DINING[variant || 0], out = [];
@@ -527,6 +529,7 @@ export function buildProp(M, p) {
       bulbs.push(new THREE.Vector3(0, 9, 0));
       break;
     }
+    case 'steps': g.add(buildSteps(p.variant || 28)); break;
     case 'stairs': {
       const rise = p.variant ? p.variant : 96;
       const steps = Math.round(rise / 7.5);

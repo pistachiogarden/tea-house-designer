@@ -29,8 +29,9 @@ import { generate, GENERATOR_VERSION, ROOMS } from './generator.js';
 import { specsMarkdown, specsCSV, download } from './exporter.js';
 import { randomSeedString } from './rng.js';
 import { redesignRoom, sizeTag } from './teaGenerator.js';
+import { redesignAnnex, remakeAnnex, annexRoom } from './annex.js';
 import { resizeBuilding } from './resize.js';
-import { inAnnex, annexCells, annexHome, settleAnnex, keepDoor, fitSteps, raiseFloor } from './dock.js';
+import { inAnnex, annexCells, annexHome, settleAnnex, keepDoor, placeSteps, raiseFloor } from './dock.js';
 
 const $ = (s) => document.querySelector(s);
 const nextFrame = () => new Promise((r) => requestAnimationFrame(() => r()));
@@ -445,7 +446,10 @@ class App {
     }
   }
   edited(kind, opts = {}) {
-    if ((kind === 'wall' || kind === 'bays' || kind === 'beam') && keepDoor(this.design)) { fitSteps(this.design, annexCells(this.design)); this.toast(`The ${labelOf(this.design, annexCells(this.design))} always keeps a door to the outside`); }
+    if ((kind === 'wall' || kind === 'bays' || kind === 'beam') && annexCells(this.design).length) {
+      if (keepDoor(this.design)) this.toast(`The ${labelOf(this.design, annexCells(this.design))} always keeps a door to the outside`);
+      placeSteps(this.design);
+    }
     this.version++;
     if (kind !== 'mural') { // brush strokes leave the building alone
       this.builder.noPop = !!opts.noPop;
@@ -647,6 +651,7 @@ class App {
   /** Another size for a building that stands; what is in it stays. Returns its bays, or null when there is no room. */
   resizeBuilding(cells, w, len) {
     const d = this.design;
+    if (inAnnex(d, cells[0]) && !shapeOf(d, cells)) return this.redesignAnnex(this.randomSeed(), this.creator.annexPlan, [w, len]);
     d.checkpoint();
     const done = resizeBuilding(d, cells, w, len);
     if (!done) { d.undoStack.pop(); this.toast(`No room for ${sizeName(w, len)} here.${inAnnex(d, cells[0]) ? ' Something stands in the way.' : ' Move the building first.'}`); audio.play('error', { volume: 0.4 }); return null; }
@@ -659,10 +664,26 @@ class App {
     audio.play('confirm', { volume: 0.5 });
     return done.cells;
   }
+  /** The Dining Car or Clubhouse, designed again where it stands: joined to the Mesa, with an entrance of its own. */
+  redesignAnnex(seed, opts, size = null) {
+    const d = this.design;
+    d.checkpoint();
+    const done = size ? remakeAnnex(d, ...size, seed, opts) : redesignAnnex(d, seed, opts);
+    if (!done) { d.undoStack.pop(); this.toast(`No room for ${sizeName(...size)} here. Something stands in the way.`); audio.play('error', { volume: 0.4 }); return null; }
+    this.tools.selected = null;
+    const { cells, missing } = done, at = middleOf(boxOf(d, cells));
+    this.version++;
+    this.edited('bays', { noCheckpoint: true });
+    this.mural.rebuild();
+    this.decor.puff(new THREE.Vector3(at.x * IN, 0.1, at.z * IN), 14, '#c98a62', 2.6);
+    this.toast(missing.length ? `No space left for: ${missing.map((m) => ROOMS.find((r) => r[0] === m)[1].toLowerCase()).join(', ')}` : `${labelOf(d, cells)} redesigned`);
+    audio.play('confirm', { volume: 0.5 });
+    return cells;
+  }
   /** New furniture in one room; the building around it stays. */
   redesignRoom(cells, seed, rooms) {
     this.design.checkpoint();
-    const d = this.design, missing = straightened(d, buildingAt(d, cells[0].i, cells[0].j), () => redesignRoom(d, cells, seed, rooms));
+    const d = this.design, missing = straightened(d, buildingAt(d, cells[0].i, cells[0].j), () => redesignRoom(d, cells, seed, rooms, inAnnex(d, cells[0]) ? annexRoom(d, cells) : {}));
     this.edited('prop', { noCheckpoint: true });
     if (missing.length) this.toast(`No space left for: ${missing.map((m) => ROOMS.find((r) => r[0] === m)[1].toLowerCase()).join(', ')}`);
     audio.play('confirm', { volume: 0.45 });

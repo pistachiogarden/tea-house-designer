@@ -2,7 +2,7 @@ import { RNG } from './rng.js';
 import { holeFromTop, levelTop, PAINTS, FABRICS, CLOTHS, PLY_T, JOIST } from './config.js';
 import { newId } from './design.js';
 import { pitchOf, lineX, rowRange, cellAtPoint, faceOrigin, clothSpots, clothSpot } from './layout.js';
-import { MAT_SIZE, MAT_T, PROP_TYPES } from './furniture.js';
+import { MAT_SIZE, MAT_T, PROP_TYPES, DINING_WOOD, sizeOf } from './furniture.js';
 
 /**
  * Seed + layout → a finished tea house, 24 ft deep. The frame never changes (racks, equal gaps, seamless walls);
@@ -191,9 +191,10 @@ function dress(d, rng, plan, always) {
 
 /**
  * New furniture for one room of a finished building. Walls, floor, ceiling and lights stay as they are.
- * `cells` are the bays of the room; `want` is the ticked list. Returns what did not fit.
+ * `cells` are the bays of the room; `rooms` is the ticked list. Returns what did not fit.
+ * For the room at the Mesa: `keeps(r)` is more floor to keep clear, `closed` means it has no open front, `set` asks for a dining table with its chairs.
  */
-export function redesignRoom(d, cells, seed, rooms) {
+export function redesignRoom(d, cells, seed, rooms, { keeps: more = () => [], closed = false, set = false } = {}) {
   const want = new Set(rooms.split(',').filter(Boolean)), has = (i, j) => cells.some((c) => c.i === i && c.j === j);
   const inside = (p) => { const c = p.y >= 1 && cellAtPoint(d, p.x, p.z); return !!c && has(c.i, c.j); };
   d.props = d.props.filter((p) => !inside(p));
@@ -210,7 +211,7 @@ export function redesignRoom(d, cells, seed, rooms) {
   }
   // openings into the room must stay walkable; in a small room the clear path gets narrower (`r` inches deep)
   const paths = (r) => {
-  const keeps = [], near = (axis, a, b) => d.faceCells(axis, a, b).some((c) => c && has(c.i, c.j));
+  const keeps = [...more(r)], near = (axis, a, b) => d.faceCells(axis, a, b).some((c) => c && has(c.i, c.j));
   for (const p of d.panels.values()) {
     if (p.tier || (p.type !== 'door' && p.type !== 'open') || !near(p.axis, p.a, p.b)) continue;
     const s = d.faceSlots(p.axis, p.a, p.b).find((q) => q.col === p.col && !q.tier), o = faceOrigin(d, p.axis, p.a, p.b);
@@ -218,7 +219,7 @@ export function redesignRoom(d, cells, seed, rooms) {
     if (p.axis === 'x') keeps.push([o.x - r, o.x + r, o.z + s.u + (42 - r) / 2, o.z + s.u + s.w - (42 - r) / 2]);
     else keeps.push([o.x + s.u + (42 - r) / 2, o.x + s.u + s.w - (42 - r) / 2, o.z - r, o.z + r]);
   }
-  for (const c of cells) for (const b of [c.j, c.j + 1]) { // an open front
+  if (!closed) for (const c of cells) for (const b of [c.j, c.j + 1]) { // an open front
     if (d.faceCells('z', c.i, b).filter(Boolean).length === 2 || d.getPanel('z', c.i, b, 1, 0)) continue;
     const o = faceOrigin(d, 'z', c.i, b); keeps.push([o.x + 42, o.x + 102, o.z - r, o.z + r]);
   }
@@ -229,7 +230,7 @@ export function redesignRoom(d, cells, seed, rooms) {
   const before = d.props;
   for (let k = 0; k < 40; k++) {
     d.props = [...before];
-    const missing = furnish(d, new RNG(`room:${seed}${k ? '#' + k : ''}`), plan, shelves, {}, want, { keeps: paths(k < 12 ? 42 : 26), small: k >= 24 });
+    const missing = furnish(d, new RNG(`room:${seed}${k ? '#' + k : ''}`), plan, shelves, {}, want, { keeps: paths(k < 12 ? 42 : 26), small: k >= 24, set });
     if (!best || missing.length < best.missing.length) best = { missing, props: d.props };
     if (!missing.length) break;
   }
@@ -351,6 +352,16 @@ function furnish(d, rng, plan, shelves, ceilOf, want, only = null) {
       return true;
     },
     dining(q) {
+      if (only && only.set) {
+        for (const v of [0, 1]) { // six chairs, or four where it is tight
+          const size = sizeOf('dining', v), way = [0, Math.PI / 2];
+          for (const rot of way) for (const dz of [0, 12, -12, 24, -24, 36, -36, 54, -54, 72, -72]) {
+            const turned = rot > 0, t = fit(q, 'dining', 'mid', { w: turned ? size.d : size.w, d: turned ? size.w : size.d, dz, rot, variant: v });
+            if (t) { d.props[d.props.length - 1].color = DINING_WOOD; return true; }
+          }
+        }
+        return false;
+      }
       const t = fit(q, 'table', 'mid', { w: 76, d: 84, dz: 0 }) || fit(q, 'table', 'back', { w: 76, d: 62, rot: 0 });
       if (!t) return false;
       const reach = t.hz > 40 ? 28 : 24;

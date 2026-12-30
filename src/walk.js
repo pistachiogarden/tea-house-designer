@@ -183,7 +183,7 @@ export class Walker {
       this.stairs = []; this.swinging = [];
       for (const it of decor.items.values()) {
         if (it.kind !== 'prop' || it.obj.type === 'rug' || it.obj.type === 'mat') continue;
-        if (it.obj.type === 'stairs') { this.stairs.push(it.group); continue; }
+        if (it.obj.type === 'stairs' || it.obj.type === 'steps') { this.stairs.push(it.group); continue; }
         // use the settled pose, not a mid-bounce one
         const s = it.group.scale.clone(), y = it.group.position.y;
         it.group.scale.set(1, 1, 1); it.group.position.y = it.obj.y;

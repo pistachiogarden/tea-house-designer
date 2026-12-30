@@ -1,7 +1,7 @@
 import { ftIn, SHEET_L } from './config.js';
 import { Design, slotKey, LAP } from './design.js';
 import { DEPTHS_FT } from './teaGenerator.js';
-import { isTea, isRack, lineX, rowRange, bandOf, teaDeckSheets, inSheets, BAND, frameOf, pitchOf } from './layout.js';
+import { isTea, isRack, lineX, plotAt, rowRange, bandOf, teaDeckSheets, inSheets, BAND, frameOf, pitchOf } from './layout.js';
 import { isSite } from './site.js';
 import { boxOf, buildingAt, fireOk, trailerOnBay, bayTaken, within, clearFor, lineUp, sizeRect } from './buildings.js';
 import { bare, standBuilding } from './resize.js';
@@ -96,7 +96,71 @@ export function rectOf(d, { cells }) {
 }
 
 /**
+ * Hang the walls of a new section like the ones next to it: the same sheets, windows and paint, or nothing where the building is
+ * open. Doors are not repeated. Dividers between rooms go on as well.
+ */
+function matchWalls(d, side, cells) {
+  const [dx, dz] = SIDES[side], tea = isTea(d), fresh = new Set(cells.map((c) => c.join())), isNew = (c) => !!c && fresh.has(`${c.i},${c.j}`), annex = inAnnex(d, d.getCell(...cells[0]));
+  const hang = (axis, a, b, s, from) => {
+    if (!from || d.getPanel(axis, a, b, s.col, s.tier)) return;
+    const type = from.type === 'window' && !s.cover ? 'window' : 'wall';
+    d.setPanel(axis, a, b, s.col, s.tier, { type, side: d.defaultSide(axis, a, b, from.side), paint: from.paint || 'natural' });
+  };
+  /** The nearest face of the building as it was, `step` at a time, that is a wall of the same kind: outside or between rooms. */
+  const beside = (axis, a, b, step) => {
+    const now = d.faceCells(axis, a, b);
+    for (let k = 1; k < 24; k++) {
+      const p = axis === 'x' ? a : a - dx * step * k, q = axis === 'x' ? b - dz * step * k : b, was = d.faceCells(axis, p, q);
+      if (!was.some(Boolean)) return null;
+      if (was.some(isNew)) continue;
+      return !was[0] === !now[0] && !was[1] === !now[1] ? [p, q] : null;
+    }
+    return null;
+  };
+  const old = [...d.panels.values()].filter((p) => p.col < LAP - 200 && d.faceCells(p.axis, p.a, p.b).filter(Boolean).length === 1 && !d.faceCells(p.axis, p.a, p.b).some(isNew) && bandOf(p.a) === bandOf(cells[0][0]));
+  /** In a corner no wall runs on: then the nearest one outside, with its sheets laid the same way. */
+  const nearest = (axis, a, b) => {
+    if (d.faceCells(axis, a, b).every(Boolean)) return null;
+    const far = (p) => (Math.abs(p.a - a) + Math.abs(p.b - b)) * 2 + (axis === 'x' && tea && (p.b - b) % 2 ? 1000 : 0), p = old.filter((q) => q.axis === axis).sort((q, r) => far(q) - far(r))[0];
+    return p ? [p.a, p.b] : null;
+  };
+  const is = [...new Set(cells.map((c) => c[0]))], js = [...new Set(cells.map((c) => c[1]))];
+  if (dz) {
+    const k = bandOf(js[0]) * BAND, at = (z) => k + Math.round((z - plotAt(d, bandOf(js[0])).z) / 48), zs = js.flatMap((j) => rowRange(d, j));
+    const bs = tea ? Array.from({ length: at(Math.max(...zs)) - at(Math.min(...zs)) + 5 }, (_, n) => at(Math.min(...zs)) - 2 + n) : js;
+    for (const a of new Set(is.flatMap((i) => [i, i + 1]))) for (const b of bs) {
+      if (!d.faceCells('x', a, b).some(isNew)) continue;
+      const src = beside('x', a, b, tea ? 2 : 1) || nearest('x', a, b); // sheets repeat every 8 ft
+      if (src) for (const s of d.faceSlots('x', a, b)) hang('x', a, b, s, d.getPanel('x', src[0], src[1], s.col, s.tier));
+    }
+    return;
+  }
+  const front = Math.max(...js) + 1;
+  for (const b of new Set(js.flatMap((j) => [j, j + 1]))) {
+    if (annex && b === front) continue; // that side is closed against the Mesa
+    for (const a of dx > 0 ? is.sort((p, q) => p - q) : is.sort((p, q) => q - p)) {
+      if (!d.faceCells('z', a, b).some(isNew)) continue;
+      const src = beside('z', a, b, 1) || nearest('z', a, b);
+      if (!src) continue;
+      const have = d.faceSlots('z', src[0], b).map((s) => ({ s, p: d.getPanel('z', src[0], b, s.col, s.tier) })), sheets = have.filter((q) => !q.s.cover), outer = (s) => (dx > 0 ? s.u + s.w > d.span - 6 : s.u < 6);
+      const open = sheets.filter((q) => q.p && q.p.type !== 'open').length * 2 < sheets.length + 1, last = !d.hasCell(a + dx, b) && !d.hasCell(a + dx, b - 1);
+      for (const s of d.faceSlots('z', a, b)) {
+        const mid = s.u + s.w / 2;
+        if (open && (s.cover || !last || !outer(s))) continue; // an open side has its sheets at the corners only
+        const near = have.find((q) => q.p && q.s.col === s.col && q.s.tier === s.tier && Math.abs(q.s.u - s.u) < 4 && !q.s.cover === !s.cover) || have.find((q) => q.p && q.s.tier === s.tier && mid >= q.s.u - 4 && mid <= q.s.u + q.s.w + 4) || (s.cover && have.find((q) => q.p && q.s.tier === s.tier));
+        hang('z', a, b, s, near && near.p);
+      }
+      if (open && last) { for (const q of have) if (q.p && q.p.type === 'wall' && outer(q.s)) d.panels.delete(slotKey('z', src[0], b, q.s.col, q.s.tier)); }
+      else if (!open) for (const q of have) if (!q.p) { // where the old corner was, the sheets are laid out for a joint now
+        const by = have.filter((o) => o.p && o.s.tier === q.s.tier && Math.abs(o.s.u - q.s.u) < 50);
+        if (q.s.cover ? by.length : by.length > 1) hang('z', src[0], b, q.s, by[0].p);
+      }
+    }
+  }
+}
+/**
  * Add a section. The walls that stood on that side move out to the new edge, so the rooms join; so does a fire out front.
+ * The other walls of the section match the ones beside them.
  * Returns null when it is done, or what is in the way.
  */
 export function extendBuilding(d, { side, cells }) {
@@ -133,6 +197,7 @@ export function extendBuilding(d, { side, cells }) {
     d.moveMural(key, slotKey(p.axis, a, b, s.col, s.tier), false);
   }
   d.syncGaps();
+  matchWalls(d, side, cells);
 
   // ---------- painted floors and ceilings: the sheets lie where they were, but are counted anew
   if (painted.length) {
